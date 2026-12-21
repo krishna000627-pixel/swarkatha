@@ -39,7 +39,9 @@ fun LibraryScreen(
     onSelectChapter: (Chapter) -> Unit,
     onImportNewPack: () -> Unit,
     onAddFilesToAlbum: () -> Unit,
-    onOpenCast: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenTools: () -> Unit,
+    onPreloadNow: () -> Unit,
     onResumeClick: () -> Unit
 ) {
     val activeAlbum = state.selectedAlbum
@@ -55,52 +57,54 @@ fun LibraryScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBg),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 108.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header
+        // Pocket FM / Kuku FM Top Header (Import + Settings gear — NO narrator icon!)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "SwarKatha",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = if (state.isImporting) "Importing pack..." else state.ttsStatusText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Brush.linearGradient(listOf(AccentOrange, AccentAmber))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = ObsidianBg, modifier = Modifier.size(20.dp))
+                    }
+                    Column {
+                        Text("SwarKatha", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+                        Text(
+                            text = if (state.isPreloadingActive) "Preloading: ${state.preloadedChaptersCount}/10 ch (${state.preloadedAhead} lines)"
+                            else state.ttsStatusText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (state.isPreloadingActive) AccentAmber else TextMuted
+                        )
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IconButton(
                         onClick = onImportNewPack,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(CardSurface)
+                        modifier = Modifier.size(42.dp).clip(CircleShape).background(CardSurface)
                     ) {
-                        Icon(Icons.Rounded.AddBox, contentDescription = "Import Story Pack", tint = AccentOrange)
+                        Icon(Icons.Rounded.AddBox, contentDescription = "Import Pack", tint = AccentOrange)
                     }
                     IconButton(
-                        onClick = onOpenCast,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(CardSurface)
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(42.dp).clip(CircleShape).background(CardSurface)
                     ) {
-                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = "Cast & Audio", tint = AccentAmber)
+                        Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = TextPrimary)
                     }
                 }
             }
         }
 
-        // Empty State Importer Welcome
+        // Empty State
         if (state.albums.isEmpty()) {
             item {
                 Surface(
@@ -110,7 +114,7 @@ fun LibraryScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(24.dp),
+                        modifier = Modifier.padding(26.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -123,13 +127,9 @@ fun LibraryScreen(
                         ) {
                             Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = ObsidianBg, modifier = Modifier.size(38.dp))
                         }
+                        Text("Your Audio Series Library", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
                         Text(
-                            text = "No Story Packs Imported",
-                            style = MaterialTheme.typography.headlineMedium,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = "Import a .zip pack (or individual files) containing your album icon, BGM music, SFX cues, and ch_XXX.json chapters.",
+                            "Import a story pack (.zip) with your album cover, BGM moods, SFX cues, and Hindi chapters.",
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
                             color = TextSecondary
@@ -142,7 +142,7 @@ fun LibraryScreen(
                         ) {
                             Icon(Icons.Rounded.UploadFile, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Import Story Pack (.zip / JSON)", fontWeight = FontWeight.Bold)
+                            Text("Import Story Pack (.zip)", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -150,49 +150,66 @@ fun LibraryScreen(
             return@LazyColumn
         }
 
-        // Albums Shelf (horizontal cards with cover icon + stats)
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("ALBUMS (${state.albums.size})", style = MaterialTheme.typography.labelMedium, color = TextMuted)
-                TextButton(onClick = onAddFilesToAlbum) {
-                    Text("+ Add to Album", color = AccentAmber, fontSize = 12.sp)
-                }
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(state.albums, key = { it.id }) { album ->
-                    val selected = album.id == activeAlbum?.id
-                    Surface(
-                        modifier = Modifier
-                            .width(154.dp)
-                            .clickable { onSelectAlbum(album) },
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (selected) CardElevated else CardSurface,
-                        border = BorderStroke(1.5.dp, if (selected) AccentOrange else CardBorder)
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AlbumCoverImage(
-                                coverPath = album.coverPath,
-                                contentDescription = album.title,
+        // Pocket FM Hero Banner Card
+        if (activeAlbum != null) {
+            item {
+                val cur = state.currentChapter
+                val curLine = cur?.let { state.chapterProgress[it.id] ?: 0 } ?: 0
+                val pct = if (cur != null && cur.lineCount > 0) (curLine.toFloat() / cur.lineCount.toFloat()).coerceIn(0f, 1f) else 0f
+
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = CardSurface,
+                    border = BorderStroke(1.dp, CardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(104.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                            )
-                            Text(
-                                text = album.title,
-                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${album.chapterCount} ch • ${album.bgmTracks.size} bgm • ${album.sfxCues.size} sfx",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                                color = if (selected) AccentAmber else TextMuted,
-                                maxLines = 1
+                                    .size(92.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onPickAlbumCover() }
+                            ) {
+                                AlbumCoverImage(activeAlbum.coverPath, activeAlbum.title, Modifier.fillMaxSize())
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(activeAlbum.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${activeAlbum.chapterCount} Episodes • ${activeAlbum.bgmTracks.size} BGM • ${activeAlbum.sfxCues.size} SFX",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextMuted
+                                )
+                                Button(
+                                    onClick = onResumeClick,
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = ObsidianBg),
+                                    modifier = Modifier.height(38.dp)
+                                ) {
+                                    Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (cur != null) "Play Ep ${cur.number}" else "Listen", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+
+                        // Quick Action Pills (Pocket FM / Kuku FM bar)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionPill("Preload 10", Icons.Rounded.DownloadForOffline, state.preloadedChaptersCount > 0, Modifier.weight(1f), onPreloadNow)
+                            ActionPill("Glossary", Icons.Rounded.MenuBook, false, Modifier.weight(1f), onOpenTools)
+                            ActionPill("+ Ep", Icons.Rounded.Add, false, Modifier.weight(0.8f), onAddFilesToAlbum)
+                        }
+
+                        if (cur != null) {
+                            LinearProgressIndicator(
+                                progress = { pct },
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)),
+                                color = AccentOrange,
+                                trackColor = Color(0x26FFFFFF)
                             )
                         }
                     }
@@ -200,53 +217,25 @@ fun LibraryScreen(
             }
         }
 
-        // Active Album Info & Audio Asset Summary Card
-        if (activeAlbum != null) {
+        // Horizontal Poster Shelf ("Your Series")
+        if (state.albums.size > 1) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = CardSurface,
-                    border = BorderStroke(1.dp, CardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { onPickAlbumCover() }
+                Text("YOUR SERIES", style = MaterialTheme.typography.labelMedium, color = TextMuted)
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(state.albums, key = { it.id }) { album ->
+                        val selected = album.id == activeAlbum?.id
+                        Surface(
+                            modifier = Modifier.width(126.dp).clickable { onSelectAlbum(album) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) CardElevated else CardSurface,
+                            border = BorderStroke(1.5.dp, if (selected) AccentOrange else CardBorder)
                         ) {
-                            AlbumCoverImage(
-                                coverPath = activeAlbum.coverPath,
-                                contentDescription = activeAlbum.title,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(4.dp)
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(ObsidianBg.copy(alpha = 0.8f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Change Cover", tint = AccentAmber, modifier = Modifier.size(12.dp))
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AlbumCoverImage(album.coverPath, album.title, Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(12.dp)))
+                                Text(album.title, style = MaterialTheme.typography.labelMedium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${album.chapterCount} Episodes", fontSize = 10.sp, color = AccentAmber)
                             }
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(activeAlbum.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                MiniChip("${activeAlbum.chapterCount} Chapters", AccentOrange)
-                                MiniChip("${activeAlbum.bgmTracks.size} BGM", MoodCalm)
-                                MiniChip("${activeAlbum.sfxCues.size} SFX", MoodTense)
-                            }
-                        }
-                        IconButton(onClick = { onDeleteAlbum(activeAlbum) }) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Album", tint = TextMuted)
                         }
                     }
                 }
@@ -259,7 +248,7 @@ fun LibraryScreen(
                 value = state.searchQuery,
                 onValueChange = onSearchChange,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Search chapter or mood", color = TextMuted) },
+                placeholder = { Text("Search episode number or mood", color = TextMuted) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextMuted) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
@@ -274,71 +263,61 @@ fun LibraryScreen(
             )
         }
 
-        // Chapters list
+        // Episodes header + Delete album shortcut
         item {
-            Text(
-                text = "CHAPTERS (${filtered.size})",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextMuted
-            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("EPISODES (${filtered.size})", style = MaterialTheme.typography.labelMedium, color = TextMuted)
+                activeAlbum?.let { alb ->
+                    TextButton(onClick = { onDeleteAlbum(alb) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("Remove Album", color = TextMuted, fontSize = 11.sp)
+                    }
+                }
+            }
         }
 
+        // Pocket FM Episode List
         items(filtered, key = { it.id }) { ch ->
             val isActive = ch.id == state.currentChapter?.id
             val doneLine = state.chapterProgress[ch.id] ?: 0
             val pct = if (ch.lineCount > 0) (doneLine.toFloat() / ch.lineCount.toFloat()).coerceIn(0f, 1f) else 0f
 
             Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelectChapter(ch) },
-                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth().clickable { onSelectChapter(ch) },
+                shape = RoundedCornerShape(16.dp),
                 color = if (isActive) CardElevated else CardSurface,
-                border = BorderStroke(1.dp, if (isActive) AccentOrange.copy(alpha = 0.65f) else CardBorder)
+                border = BorderStroke(1.dp, if (isActive) AccentOrange.copy(alpha = 0.7f) else CardBorder)
             ) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isActive) AccentOrange.copy(alpha = 0.2f) else DeepSurface),
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (isActive) AccentOrange else DeepSurface),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "${ch.number}",
-                            color = if (isActive) AccentOrange else TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        )
+                        if (isActive && state.isPlaying) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = ObsidianBg, modifier = Modifier.size(22.dp))
+                        } else {
+                            Text("${ch.number}", color = if (isActive) ObsidianBg else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = ch.title,
+                            text = "Ep ${ch.number}: ${ch.title}",
                             style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             MoodPill(ch.dominantBgm)
-                            Text(
-                                text = "${ch.lineCount} lines • ${(pct * 100).toInt()}%",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
-                                color = TextMuted
-                            )
+                            Text("${ch.lineCount} lines • ${(pct * 100).toInt()}%", fontSize = 11.sp, color = TextMuted)
                         }
                     }
-                    Icon(
-                        imageVector = if (isActive && state.isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = if (isActive) AccentOrange else TextMuted
-                    )
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = if (isActive) AccentOrange else TextMuted)
                 }
             }
         }
@@ -346,18 +325,28 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun MiniChip(label: String, color: Color) {
+private fun ActionPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    highlighted: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = color.copy(alpha = 0.16f)
+        modifier = modifier.height(36.dp).clickable { onClick() },
+        shape = RoundedCornerShape(12.dp),
+        color = if (highlighted) AccentOrange.copy(alpha = 0.2f) else DeepSurface,
+        border = BorderStroke(1.dp, if (highlighted) AccentOrange else CardBorder)
     ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            color = color,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = if (highlighted) AccentAmber else TextSecondary, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(label, color = if (highlighted) AccentAmber else TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
@@ -375,11 +364,11 @@ fun MoodPill(mood: String) {
     ) {
         Text(
             text = mood.uppercase(),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             color = color,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.6.sp
+            letterSpacing = 0.5.sp
         )
     }
 }

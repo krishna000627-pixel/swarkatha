@@ -11,7 +11,6 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
@@ -21,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,13 +34,19 @@ import com.krishna.swarkatha.ui.theme.*
 class MainActivity : ComponentActivity() {
     private val vm: PlayerViewModel by viewModels()
 
+    override fun onResume() {
+        super.onResume()
+        vm.refreshBatteryStatus()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             DivyaAmarTheme {
+                val context = LocalContext.current
                 val state by vm.state.collectAsState()
                 var showPlayer by remember { mutableStateOf(false) }
-                var showCastSheet by remember { mutableStateOf(false) }
+                var showSettingsSheet by remember { mutableStateOf(false) }
                 var showToolsSheet by remember { mutableStateOf(false) }
                 var pendingBgmGroup by remember { mutableStateOf("calm") }
 
@@ -78,6 +84,18 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) vm.updateAlbumCover(uri)
                 }
 
+                val exportBackupLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/zip")
+                ) { uri ->
+                    if (uri != null) vm.exportBackup(uri)
+                }
+
+                val restoreBackupLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) vm.restoreBackup(uri)
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -93,7 +111,7 @@ class MainActivity : ComponentActivity() {
                             onPrevChapter = { vm.prevChapter() },
                             onNextChapter = { vm.nextChapter() },
                             onSeekLine = { vm.seekToLine(it) },
-                            onOpenCast = { showCastSheet = true },
+                            onOpenCast = { showSettingsSheet = true },
                             onCycleSpeed = { vm.cycleGlobalSpeed() },
                             onCycleSleepTimer = { vm.cycleSleepTimer() },
                             onBackToLibrary = { showPlayer = false }
@@ -109,17 +127,17 @@ class MainActivity : ComponentActivity() {
                                 vm.selectChapter(ch.id, startPlaying = true)
                                 showPlayer = true
                             },
-                            onImportNewPack = {
-                                importNewPackLauncher.launch(arrayOf("*/*"))
+                            onImportNewPack = { importNewPackLauncher.launch(arrayOf("*/*")) },
+                            onAddFilesToAlbum = { addFilesToAlbumLauncher.launch(arrayOf("*/*")) },
+                            onOpenSettings = { showSettingsSheet = true },
+                            onOpenTools = {
+                                showToolsSheet = true
+                                vm.scanActiveAlbum()
                             },
-                            onAddFilesToAlbum = {
-                                addFilesToAlbumLauncher.launch(arrayOf("*/*"))
-                            },
-                            onOpenCast = { showCastSheet = true },
+                            onPreloadNow = { vm.triggerPreload10Chapters() },
                             onResumeClick = { showPlayer = true }
                         )
 
-                        // Floating Mini-Player showing imported album cover
                         val cur = state.currentChapter
                         if (cur != null) {
                             Surface(
@@ -140,13 +158,11 @@ class MainActivity : ComponentActivity() {
                                     AlbumCoverImage(
                                         coverPath = state.selectedAlbum?.coverPath,
                                         contentDescription = null,
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Ch ${cur.number} • Line ${state.currentLineIndex + 1}/${cur.lineCount}",
+                                            text = "Ep ${cur.number} • Line ${state.currentLineIndex + 1}/${cur.lineCount}",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = AccentAmber
                                         )
@@ -171,7 +187,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Import Summary Dialog showing cover icon, BGM, SFX & chapters
                     state.lastImportSummary?.let { summary ->
                         AlertDialog(
                             onDismissRequest = { vm.dismissImportSummary() },
@@ -179,27 +194,16 @@ class MainActivity : ComponentActivity() {
                             title = { Text("Pack Imported!", color = TextPrimary, fontWeight = FontWeight.Bold) },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        AlbumCoverImage(
-                                            coverPath = summary.album.coverPath,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp))
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        AlbumCoverImage(summary.album.coverPath, null, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
                                         Column {
                                             Text(summary.album.title, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                if (summary.hasCover) "Album cover loaded" else "No cover (tap icon to set)",
-                                                color = TextMuted,
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
+                                            Text(if (summary.hasCover) "Album cover loaded" else "No cover", color = TextMuted, style = MaterialTheme.typography.bodyMedium)
                                         }
                                     }
-                                    Text("• Chapters: ${summary.chaptersAdded} (total ${summary.album.chapterCount})", color = TextPrimary)
-                                    Text("• BGM tracks: ${summary.bgmAdded} ${if (summary.album.bgmTracks.isNotEmpty()) "(${summary.album.bgmTracks.joinToString()})" else ""}", color = TextPrimary)
-                                    Text("• SFX cues: ${summary.sfxAdded} ${if (summary.album.sfxCues.isNotEmpty()) "(${summary.album.sfxCues.joinToString()})" else ""}", color = TextPrimary)
+                                    Text("• Episodes: ${summary.chaptersAdded} (total ${summary.album.chapterCount})", color = TextPrimary)
+                                    Text("• BGM tracks: ${summary.bgmAdded}", color = TextPrimary)
+                                    Text("• SFX cues: ${summary.sfxAdded}", color = TextPrimary)
                                 }
                             },
                             confirmButton = {
@@ -211,24 +215,37 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    state.errorMessage?.let { err ->
+                    state.infoMessage?.let { msg ->
                         AlertDialog(
-                            onDismissRequest = { vm.dismissImportSummary() },
+                            onDismissRequest = { vm.clearInfoMessage() },
                             containerColor = DeepSurface,
-                            title = { Text("Import Issue", color = TextPrimary) },
-                            text = { Text(err, color = TextSecondary) },
+                            title = { Text("SwarKatha", color = AccentAmber) },
+                            text = { Text(msg, color = TextPrimary) },
                             confirmButton = {
-                                TextButton(onClick = { vm.dismissImportSummary() }) {
-                                    Text("OK", color = AccentAmber)
-                                }
+                                TextButton(onClick = { vm.clearInfoMessage() }) { Text("OK", color = AccentOrange) }
                             }
                         )
                     }
 
-                    if (showCastSheet) {
+                    if (showToolsSheet) {
+                        ToolsSheet(
+                            state = state,
+                            onDismiss = { showToolsSheet = false },
+                            onScanAlbum = { vm.scanActiveAlbum() },
+                            onFixAlbum = { vm.fixActiveAlbum() },
+                            onAddGlossaryRule = { f, r -> vm.addGlossaryRule(f, r) },
+                            onRemoveGlossaryRule = { vm.removeGlossaryRule(it) },
+                            onAddChaptersClick = {
+                                showToolsSheet = false
+                                addFilesToAlbumLauncher.launch(arrayOf("*/*"))
+                            }
+                        )
+                    }
+
+                    if (showSettingsSheet) {
                         CastSheet(
                             state = state,
-                            onDismiss = { showCastSheet = false },
+                            onDismiss = { showSettingsSheet = false },
                             onApplyPreset = { vm.applyVoicePreset(it) },
                             onUpdateCast = { role, cfg -> vm.updateCastConfig(role, cfg) },
                             onTestThreeVoices = { vm.testThreeVoices() },
@@ -239,8 +256,14 @@ class MainActivity : ComponentActivity() {
                                 pendingBgmGroup = grp
                                 bgmGroupLauncher.launch(arrayOf("audio/*", "*/*"))
                             },
+                            onPreloadEnabledChange = { vm.setPreloadEnabled(it) },
+                            onWakeLockEnabledChange = { vm.setWakeLockEnabled(it) },
+                            onOpenBatterySettings = { vm.openBatteryOptimizationSettings(context) },
+                            onTriggerPreload10 = { vm.triggerPreload10Chapters() },
+                            onExportBackup = { exportBackupLauncher.launch("SwarKatha_Backup.zip") },
+                            onRestoreBackup = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) },
                             onOpenTools = {
-                                showCastSheet = false
+                                showSettingsSheet = false
                                 showToolsSheet = true
                                 vm.scanActiveAlbum()
                             },
