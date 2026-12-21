@@ -110,10 +110,12 @@ class MainActivity : ComponentActivity() {
                             onNextLine = { vm.nextLine() },
                             onPrevChapter = { vm.prevChapter() },
                             onNextChapter = { vm.nextChapter() },
+                            onSelectChapter = { vm.selectChapter(it.id, startPlaying = true) },
                             onSeekLine = { vm.seekToLine(it) },
                             onOpenCast = { showSettingsSheet = true },
                             onCycleSpeed = { vm.cycleGlobalSpeed() },
                             onCycleSleepTimer = { vm.cycleSleepTimer() },
+                            onPreloadNow = { vm.triggerPreload10Chapters() },
                             onBackToLibrary = { showPlayer = false }
                         )
                     } else {
