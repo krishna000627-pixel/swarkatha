@@ -178,7 +178,8 @@ class ManifestRepository(private val context: Context) {
                         if (!entry.isDirectory && baseName.isNotBlank() && !lowerPath.contains("__macosx/")) {
                             when {
                                 lowerBase == "album.json" -> {
-                                    File(rootDir, "album.json").writeBytes(zis.readBytes())
+                                    val incomingRaw = zis.readBytes().toString(Charsets.UTF_8)
+                                    mergeAlbumJson(File(rootDir, "album.json"), incomingRaw)
                                 }
                                 lowerBase.endsWith(".json") -> {
                                     val raw = zis.readBytes().toString(Charsets.UTF_8)
@@ -190,6 +191,10 @@ class ManifestRepository(private val context: Context) {
                                 (lowerBase.startsWith("cover.") || lowerBase.startsWith("icon.") || lowerBase.startsWith("album.")) &&
                                     (lowerBase.endsWith(".png") || lowerBase.endsWith(".jpg") || lowerBase.endsWith(".jpeg") || lowerBase.endsWith(".webp")) -> {
                                     val ext = lowerBase.substringAfterLast('.', "png")
+                                    rootDir.listFiles()?.filter {
+                                        it.isFile && (it.nameWithoutExtension.equals("cover", true) || it.nameWithoutExtension.equals("icon", true)) &&
+                                            it.extension.lowercase() in listOf("png", "jpg", "jpeg", "webp")
+                                    }?.forEach { it.delete() }
                                     File(rootDir, "cover.$ext").writeBytes(zis.readBytes())
                                     cover = true
                                 }
@@ -221,6 +226,34 @@ class ManifestRepository(private val context: Context) {
             }
         }
         return ZipCounts(chapters, bgm, sfx, cover)
+    }
+
+    private fun mergeAlbumJson(targetFile: File, incomingRaw: String) {
+        val incoming = runCatching { JSONObject(incomingRaw) }.getOrNull() ?: return
+        val existing = runCatching {
+            if (targetFile.exists()) JSONObject(targetFile.readText(Charsets.UTF_8)) else JSONObject()
+        }.getOrDefault(JSONObject())
+        val keys = incoming.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = incoming.opt(k)
+            val isBlankString = v is String && v.isBlank()
+            if (v != null && v != JSONObject.NULL && !isBlankString) {
+                existing.put(k, v)
+            }
+        }
+        targetFile.writeText(existing.toString(2), Charsets.UTF_8)
+    }
+
+    fun updateAlbumFromZip(albumId: String, uri: Uri): ImportSummary? {
+        val dir = File(albumsRoot, albumId)
+        if (!dir.exists()) return null
+        val chDir = File(dir, "chapters").apply { mkdirs() }
+        val bgmDir = File(dir, "bgm").apply { mkdirs() }
+        val sfxDir = File(dir, "sfx").apply { mkdirs() }
+        val counts = importZipIntoDir(uri, dir, chDir, bgmDir, sfxDir)
+        val meta = readAlbumMeta(dir) ?: return null
+        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover)
     }
 
     private fun ensureAlbumJson(dir: File, fallbackTitle: String) {

@@ -404,6 +404,42 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.preloadEnabled) pumpPreloadQueue()
     }
 
+    fun updateActiveAlbumFromZip(uri: Uri) {
+        val albumId = _state.value.selectedAlbumId ?: return
+        _state.update { it.copy(isImporting = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val summary = repo.updateAlbumFromZip(albumId, uri)
+            if (summary != null) {
+                val albums = repo.loadAlbums()
+                val chapters = repo.loadChapters(albumId)
+                val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
+                val updatedAlbum = albums.firstOrNull { it.id == albumId }
+                updatedAlbum?.let { bgmSfx.loadAlbumAudio(it.bgmDirPath, it.sfxDirPath) }
+                _state.update {
+                    it.copy(
+                        isImporting = false,
+                        albums = albums,
+                        chapters = chapters,
+                        chapterProgress = progress,
+                        infoMessage = buildString {
+                            append("Updated ${summary.album.title}!")
+                            if (summary.chaptersAdded > 0) append("\n• Chapters updated/added: ${summary.chaptersAdded}")
+                            if (summary.bgmAdded > 0) append("\n• BGM added: ${summary.bgmAdded}")
+                            if (summary.sfxAdded > 0) append("\n• SFX added: ${summary.sfxAdded}")
+                            if (summary.hasCover) append("\n• Cover artwork updated")
+                            if (summary.chaptersAdded == 0 && summary.bgmAdded == 0 && summary.sfxAdded == 0 && !summary.hasCover) {
+                                append("\n• Metadata (title/author/synopsis) merged if provided; existing files kept untouched.")
+                            }
+                        }
+                    )
+                }
+                syncNotification()
+            } else {
+                _state.update { it.copy(isImporting = false, infoMessage = "Could not read update ZIP.") }
+            }
+        }
+    }
+
     fun deleteAlbum(albumId: String) {
         pause()
         clearPreloadCache()

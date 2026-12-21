@@ -82,6 +82,12 @@ class MainActivity : ComponentActivity() {
                     if (uris.isNotEmpty()) vm.importPack(uris, intoCurrentAlbum = false)
                 }
 
+                val updatePackLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) vm.updateActiveAlbumFromZip(uri)
+                }
+
                 val addFilesToAlbumLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenMultipleDocuments()
                 ) { uris ->
@@ -147,6 +153,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onImportNewPack = { importNewPackLauncher.launch(arrayOf("*/*")) },
                             onAddFilesToAlbum = { addFilesToAlbumLauncher.launch(arrayOf("*/*")) },
+                            onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
                             onOpenSettings = { showSettingsSheet = true },
                             onOpenTools = {
                                 showToolsSheet = true
@@ -167,7 +174,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 14.dp, bottom = 78.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
                             ) {
                             Surface(
                                 modifier = Modifier
