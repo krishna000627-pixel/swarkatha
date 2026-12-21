@@ -1,4 +1,4 @@
-package com.divyaamar.player.data
+package com.krishna.swarkatha.data
 
 enum class SpeakerRole(
     val code: String,

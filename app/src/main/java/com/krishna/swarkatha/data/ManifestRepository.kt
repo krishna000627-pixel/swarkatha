@@ -1,4 +1,4 @@
-package com.divyaamar.player.data
+package com.krishna.swarkatha.data
 
 import android.content.Context
 import android.net.Uri

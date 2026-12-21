@@ -1,4 +1,4 @@
-package com.divyaamar.player.ui.screens
+package com.krishna.swarkatha.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -23,11 +23,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.divyaamar.player.data.AlbumPack
-import com.divyaamar.player.data.Chapter
-import com.divyaamar.player.data.PlayerUiState
-import com.divyaamar.player.ui.components.AlbumCoverImage
-import com.divyaamar.player.ui.theme.*
+import com.krishna.swarkatha.data.AlbumPack
+import com.krishna.swarkatha.data.Chapter
+import com.krishna.swarkatha.data.PlayerUiState
+import com.krishna.swarkatha.ui.components.AlbumCoverImage
+import com.krishna.swarkatha.ui.theme.*
 
 @Composable
 fun LibraryScreen(

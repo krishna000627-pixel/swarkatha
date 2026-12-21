@@ -1,4 +1,4 @@
-package com.divyaamar.player.ui.screens
+package com.krishna.swarkatha.ui.screens
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -26,10 +26,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.divyaamar.player.data.PlayerUiState
-import com.divyaamar.player.data.SpeakerRole
-import com.divyaamar.player.ui.components.AlbumCoverImage
-import com.divyaamar.player.ui.theme.*
+import com.krishna.swarkatha.data.PlayerUiState
+import com.krishna.swarkatha.data.SpeakerRole
+import com.krishna.swarkatha.ui.components.AlbumCoverImage
+import com.krishna.swarkatha.ui.theme.*
 import kotlin.math.abs
 
 @Composable

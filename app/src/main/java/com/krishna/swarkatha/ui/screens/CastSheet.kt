@@ -1,4 +1,4 @@
-package com.divyaamar.player.ui.screens
+package com.krishna.swarkatha.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,11 +16,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.divyaamar.player.data.CastVoiceConfig
-import com.divyaamar.player.data.PlayerUiState
-import com.divyaamar.player.data.SpeakerRole
-import com.divyaamar.player.data.TtsVoiceInfo
-import com.divyaamar.player.ui.theme.*
+import com.krishna.swarkatha.data.CastVoiceConfig
+import com.krishna.swarkatha.data.PlayerUiState
+import com.krishna.swarkatha.data.SpeakerRole
+import com.krishna.swarkatha.data.TtsVoiceInfo
+import com.krishna.swarkatha.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

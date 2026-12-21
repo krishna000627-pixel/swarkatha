@@ -1,4 +1,4 @@
-package com.divyaamar.player.audio
+package com.krishna.swarkatha.audio
 
 import android.content.Context
 import android.os.Handler
@@ -6,9 +6,9 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
-import com.divyaamar.player.data.CastVoiceConfig
-import com.divyaamar.player.data.SpeakerRole
-import com.divyaamar.player.data.TtsVoiceInfo
+import com.krishna.swarkatha.data.CastVoiceConfig
+import com.krishna.swarkatha.data.SpeakerRole
+import com.krishna.swarkatha.data.TtsVoiceInfo
 import java.util.Locale
 import java.util.UUID
 

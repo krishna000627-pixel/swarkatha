@@ -1,4 +1,4 @@
-package com.divyaamar.player.ui.theme
+package com.krishna.swarkatha.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme

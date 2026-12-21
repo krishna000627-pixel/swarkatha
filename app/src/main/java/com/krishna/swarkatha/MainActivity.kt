@@ -1,4 +1,4 @@
-package com.divyaamar.player
+package com.krishna.swarkatha
 
 import android.Manifest
 import android.os.Build
@@ -24,11 +24,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.divyaamar.player.ui.components.AlbumCoverImage
-import com.divyaamar.player.ui.screens.CastSheet
-import com.divyaamar.player.ui.screens.LibraryScreen
-import com.divyaamar.player.ui.screens.PlayerScreen
-import com.divyaamar.player.ui.theme.*
+import com.krishna.swarkatha.ui.components.AlbumCoverImage
+import com.krishna.swarkatha.ui.screens.CastSheet
+import com.krishna.swarkatha.ui.screens.LibraryScreen
+import com.krishna.swarkatha.ui.screens.PlayerScreen
+import com.krishna.swarkatha.ui.theme.*
 
 class MainActivity : ComponentActivity() {
     private val vm: PlayerViewModel by viewModels()

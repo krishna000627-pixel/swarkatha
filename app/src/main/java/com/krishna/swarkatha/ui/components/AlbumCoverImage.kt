@@ -1,4 +1,4 @@
-package com.divyaamar.player.ui.components
+package com.krishna.swarkatha.ui.components
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -16,8 +16,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import com.divyaamar.player.ui.theme.AccentAmber
-import com.divyaamar.player.ui.theme.AccentOrange
+import com.krishna.swarkatha.ui.theme.AccentAmber
+import com.krishna.swarkatha.ui.theme.AccentOrange
 import java.io.File
 
 @Composable

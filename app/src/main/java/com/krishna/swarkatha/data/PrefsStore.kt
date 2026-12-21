@@ -1,9 +1,9 @@
-package com.divyaamar.player.data
+package com.krishna.swarkatha.data
 
 import android.content.Context
 
 class PrefsStore(context: Context) {
-    private val prefs = context.getSharedPreferences("divya_amar_player_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("swarkatha_prefs", Context.MODE_PRIVATE)
 
     var lastChapterId: String?
         get() = prefs.getString("last_chapter_id", null)

@@ -1,4 +1,4 @@
-package com.divyaamar.player.audio
+package com.krishna.swarkatha.audio
 
 import android.media.AudioAttributes
 import android.media.MediaPlayer

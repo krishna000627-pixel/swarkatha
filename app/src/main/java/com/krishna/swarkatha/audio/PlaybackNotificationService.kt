@@ -1,4 +1,4 @@
-package com.divyaamar.player.audio
+package com.krishna.swarkatha.audio
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -15,7 +15,7 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
-import com.divyaamar.player.MainActivity
+import com.krishna.swarkatha.MainActivity
 
 class PlaybackNotificationService : Service() {
 
@@ -166,14 +166,14 @@ class PlaybackNotificationService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "divya_amar_playback"
+        const val CHANNEL_ID = "swarkatha_playback"
         const val NOTIFICATION_ID = 24201
 
-        const val ACTION_TOGGLE_PLAY = "com.divyaamar.player.ACTION_TOGGLE_PLAY"
-        const val ACTION_PREV = "com.divyaamar.player.ACTION_PREV"
-        const val ACTION_NEXT = "com.divyaamar.player.ACTION_NEXT"
-        const val ACTION_STOP = "com.divyaamar.player.ACTION_STOP"
-        const val ACTION_STOP_SERVICE = "com.divyaamar.player.ACTION_STOP_SERVICE"
+        const val ACTION_TOGGLE_PLAY = "com.krishna.swarkatha.ACTION_TOGGLE_PLAY"
+        const val ACTION_PREV = "com.krishna.swarkatha.ACTION_PREV"
+        const val ACTION_NEXT = "com.krishna.swarkatha.ACTION_NEXT"
+        const val ACTION_STOP = "com.krishna.swarkatha.ACTION_STOP"
+        const val ACTION_STOP_SERVICE = "com.krishna.swarkatha.ACTION_STOP_SERVICE"
 
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_SUBTITLE = "extra_subtitle"

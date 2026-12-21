@@ -1,4 +1,4 @@
-package com.divyaamar.player
+package com.krishna.swarkatha
 
 import android.app.Application
 import android.content.BroadcastReceiver
@@ -9,15 +9,15 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.divyaamar.player.audio.BgmSfxEngine
-import com.divyaamar.player.audio.MultiVoiceTtsEngine
-import com.divyaamar.player.audio.PlaybackNotificationService
-import com.divyaamar.player.data.CastVoiceConfig
-import com.divyaamar.player.data.ManifestRepository
-import com.divyaamar.player.data.PlayerUiState
-import com.divyaamar.player.data.PrefsStore
-import com.divyaamar.player.data.SpeakerRole
-import com.divyaamar.player.data.TtsVoiceInfo
+import com.krishna.swarkatha.audio.BgmSfxEngine
+import com.krishna.swarkatha.audio.MultiVoiceTtsEngine
+import com.krishna.swarkatha.audio.PlaybackNotificationService
+import com.krishna.swarkatha.data.CastVoiceConfig
+import com.krishna.swarkatha.data.ManifestRepository
+import com.krishna.swarkatha.data.PlayerUiState
+import com.krishna.swarkatha.data.PrefsStore
+import com.krishna.swarkatha.data.SpeakerRole
+import com.krishna.swarkatha.data.TtsVoiceInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
