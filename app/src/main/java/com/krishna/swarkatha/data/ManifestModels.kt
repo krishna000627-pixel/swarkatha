@@ -6,9 +6,9 @@ enum class SpeakerRole(
     val defaultRate: Float,
     val defaultPitch: Float
 ) {
-    N("N", "Narrator", 1.0f, 0.96f),
-    M("M", "Male (M)", 1.03f, 0.90f),
-    F("F", "Female (F)", 1.02f, 1.12f);
+    N("N", "Narrator", 0.98f, 0.96f),
+    M("M", "Male (M)", 1.04f, 0.86f),
+    F("F", "Female (F)", 1.02f, 1.16f);
 
     companion object {
         fun fromCode(raw: String): SpeakerRole = when (raw.trim().uppercase()) {
@@ -18,6 +18,39 @@ enum class SpeakerRole(
         }
     }
 }
+
+data class VoicePreset(
+    val id: String,
+    val name: String,
+    val nRate: Float, val nPitch: Float,
+    val mRate: Float, val mPitch: Float,
+    val fRate: Float, val fPitch: Float
+) {
+    companion object {
+        val ALL = listOf(
+            VoicePreset("natural", "Natural", 0.98f, 0.96f, 1.04f, 0.86f, 1.02f, 1.16f),
+            VoicePreset("drama", "Deep Drama", 0.92f, 0.90f, 0.98f, 0.80f, 0.96f, 1.10f),
+            VoicePreset("action", "Fast Action", 1.06f, 0.98f, 1.12f, 0.88f, 1.10f, 1.22f),
+            VoicePreset("night", "Night Calm", 0.86f, 0.92f, 0.90f, 0.84f, 0.88f, 1.08f)
+        )
+    }
+}
+
+data class GlossaryRule(
+    val find: String,
+    val replace: String
+)
+
+data class AuditReport(
+    val chaptersScanned: Int = 0,
+    val emptySegments: Int = 0,
+    val untaggedDialogueLines: Int = 0,
+    val missingBgmFields: Int = 0,
+    val strayCjkChars: Int = 0,
+    val glossaryHits: Int = 0,
+    val sampleNotes: List<String> = emptyList(),
+    val lastFixSummary: String? = null
+)
 
 data class CastVoiceConfig(
     val voiceName: String = "",
@@ -54,6 +87,7 @@ data class AlbumPack(
     val bgmDirPath: String? = null,
     val sfxDirPath: String? = null,
     val bgmTracks: List<String> = emptyList(),
+    val bgmGroups: Map<String, Int> = emptyMap(),
     val sfxCues: List<String> = emptyList(),
     val chapterCount: Int = 0
 )
@@ -84,6 +118,7 @@ data class PlayerUiState(
     val isTtsReady: Boolean = false,
     val ttsStatusText: String = "Initializing Hindi TTS...",
     val preloadedAhead: Int = 0,
+    val sleepTimerRemainingMin: Int = 0,
     val activeBgm: String = "calm",
     val bgmEnabled: Boolean = true,
     val bgmVolume: Float = 0.22f,
@@ -97,7 +132,10 @@ data class PlayerUiState(
         SpeakerRole.F to CastVoiceConfig(rate = SpeakerRole.F.defaultRate, pitch = SpeakerRole.F.defaultPitch)
     ),
     val chapterProgress: Map<String, Int> = emptyMap(),
+    val glossaryRules: List<GlossaryRule> = emptyList(),
+    val auditReport: AuditReport? = null,
     val lastImportSummary: ImportSummary? = null,
+    val infoMessage: String? = null,
     val errorMessage: String? = null
 ) {
     val selectedAlbum: AlbumPack?

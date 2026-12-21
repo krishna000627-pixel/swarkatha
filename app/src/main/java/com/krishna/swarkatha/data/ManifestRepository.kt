@@ -31,7 +31,30 @@ class ManifestRepository(private val context: Context) {
         return list.sortedWith(compareBy({ it.number }, { it.id }))
     }
 
-    fun deleteAlbum(albumId: String) {
+    fun getAlbumDir(albumId: String): File = File(albumsRoot, albumId)
+
+    fun importBgmToGroup(albumId: String, groupName: String, uris: List<Uri>): Int {
+        if (uris.isEmpty()) return 0
+        val safeGroup = sanitizeId(groupName.ifBlank { "calm" })
+        val groupDir = File(File(File(albumsRoot, albumId), "bgm"), safeGroup).apply { mkdirs() }
+        var added = 0
+        for (uri in uris) {
+            val rawName = queryDisplayName(uri) ?: continue
+            val safeName = sanitizeFileName(rawName)
+            val ext = safeName.substringAfterLast('.', "").lowercase()
+            if (ext in listOf("mp3", "wav", "m4a", "ogg")) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        File(groupDir, safeName).outputStream().use { out -> input.copyTo(out) }
+                    }
+                    added++
+                }
+            }
+        }
+        return added
+    }
+
+        fun deleteAlbum(albumId: String) {
         runCatching { File(albumsRoot, albumId).deleteRecursively() }
     }
 
@@ -219,11 +242,23 @@ class ManifestRepository(private val context: Context) {
         }
 
         val bgmDir = File(dir, "bgm")
-        val bgmTracks = bgmDir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in listOf("mp3", "wav", "m4a", "ogg") }
-            ?.map { it.nameWithoutExtension }
-            ?.sorted()
-            .orEmpty()
+        val bgmTracksList = mutableListOf<String>()
+        val bgmGroupsMap = linkedMapOf<String, Int>()
+        val audioExts = setOf("mp3", "wav", "m4a", "ogg")
+        bgmDir.listFiles()?.forEach { entry ->
+            if (entry.isFile && entry.extension.lowercase() in audioExts) {
+                bgmTracksList.add(entry.nameWithoutExtension)
+                val g = entry.nameWithoutExtension.lowercase()
+                bgmGroupsMap[g] = (bgmGroupsMap[g] ?: 0) + 1
+            } else if (entry.isDirectory) {
+                val sub = entry.listFiles()?.filter { it.isFile && it.extension.lowercase() in audioExts }.orEmpty()
+                if (sub.isNotEmpty()) {
+                    bgmGroupsMap[entry.name.lowercase()] = (bgmGroupsMap[entry.name.lowercase()] ?: 0) + sub.size
+                    sub.forEach { bgmTracksList.add("${entry.name}/${it.nameWithoutExtension}") }
+                }
+            }
+        }
+        val bgmTracks = bgmTracksList.sorted()
 
         val sfxDir = File(dir, "sfx")
         val sfxCues = sfxDir.listFiles()
@@ -243,6 +278,7 @@ class ManifestRepository(private val context: Context) {
             bgmDirPath = if (bgmDir.exists()) bgmDir.absolutePath else null,
             sfxDirPath = if (sfxDir.exists()) sfxDir.absolutePath else null,
             bgmTracks = bgmTracks,
+            bgmGroups = bgmGroupsMap,
             sfxCues = sfxCues,
             chapterCount = chCount
         )

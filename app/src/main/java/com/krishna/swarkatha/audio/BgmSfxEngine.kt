@@ -4,16 +4,18 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.SoundPool
 import java.io.File
+import kotlin.random.Random
 
 class BgmSfxEngine {
 
     private var bgmPlayer: MediaPlayer? = null
     private var currentMood: String? = null
+    private var currentTrackPath: String? = null
     private var currentVolume: Float = 0.22f
     private var bgmEnabled: Boolean = true
     private var sfxEnabled: Boolean = true
 
-    private var activeBgmFiles: Map<String, File> = emptyMap()
+    private var activeBgmGroups: Map<String, List<File>> = emptyMap()
     private val soundPool: SoundPool
     private val sfxMap = mutableMapOf<String, Int>()
     private var loadedSfxDir: String? = null
@@ -30,25 +32,34 @@ class BgmSfxEngine {
     }
 
     fun loadAlbumAudio(bgmDirPath: String?, sfxDirPath: String?) {
-        // Index BGM files dynamically by lowercase filename stem
-        val bgmFiles = mutableMapOf<String, File>()
+        val groups = mutableMapOf<String, MutableList<File>>()
+        val exts = setOf("mp3", "wav", "m4a", "ogg")
         if (bgmDirPath != null) {
-            File(bgmDirPath).listFiles()
-                ?.filter { it.isFile && it.extension.lowercase() in listOf("mp3", "wav", "m4a", "ogg") }
-                ?.forEach { bgmFiles[it.nameWithoutExtension.lowercase()] = it }
+            File(bgmDirPath).listFiles()?.forEach { entry ->
+                if (entry.isFile && entry.extension.lowercase() in exts) {
+                    val key = entry.nameWithoutExtension.lowercase()
+                    groups.getOrPut(key) { mutableListOf() }.add(entry)
+                } else if (entry.isDirectory) {
+                    val key = entry.name.lowercase()
+                    entry.listFiles()
+                        ?.filter { it.isFile && it.extension.lowercase() in exts }
+                        ?.sortedBy { it.name }
+                        ?.forEach { groups.getOrPut(key) { mutableListOf() }.add(it) }
+                }
+            }
         }
-        activeBgmFiles = bgmFiles
+        activeBgmGroups = groups
         releaseBgmPlayer()
         currentMood = null
+        currentTrackPath = null
 
-        // Reload SFX cues only if directory changed
         if (loadedSfxDir != sfxDirPath) {
             sfxMap.values.forEach { runCatching { soundPool.unload(it) } }
             sfxMap.clear()
             loadedSfxDir = sfxDirPath
             if (sfxDirPath != null) {
                 File(sfxDirPath).listFiles()
-                    ?.filter { it.isFile && it.extension.lowercase() in listOf("wav", "mp3", "ogg") }
+                    ?.filter { it.isFile && it.extension.lowercase() in setOf("wav", "mp3", "ogg") }
                     ?.forEach { file ->
                         runCatching {
                             sfxMap[file.nameWithoutExtension.lowercase()] = soundPool.load(file.absolutePath, 1)
@@ -66,20 +77,26 @@ class BgmSfxEngine {
         if (!bgmEnabled) pauseBgm()
     }
 
-    fun playBgm(mood: String) {
+    fun playBgm(mood: String, forceRotate: Boolean = false) {
         val key = mood.lowercase().trim()
         if (!bgmEnabled) {
             currentMood = key
             pauseBgm()
             return
         }
-        val targetFile = activeBgmFiles[key] ?: activeBgmFiles.values.firstOrNull() ?: return
-        if (currentMood == key && bgmPlayer != null) {
+        val groupFiles = activeBgmGroups[key] ?: activeBgmGroups.values.firstOrNull() ?: return
+        if (groupFiles.isEmpty()) return
+
+        if (!forceRotate && currentMood == key && bgmPlayer != null) {
             runCatching {
                 if (bgmPlayer?.isPlaying == false) bgmPlayer?.start()
             }
             return
         }
+
+        val candidates = if (groupFiles.size > 1) groupFiles.filter { it.absolutePath != currentTrackPath } else groupFiles
+        val targetFile = candidates[Random.nextInt(candidates.size)]
+
         releaseBgmPlayer()
         runCatching {
             val mp = MediaPlayer().apply {
@@ -90,13 +107,19 @@ class BgmSfxEngine {
                         .build()
                 )
                 setDataSource(targetFile.absolutePath)
-                isLooping = true
+                isLooping = groupFiles.size == 1
                 setVolume(currentVolume, currentVolume)
+                setOnCompletionListener {
+                    if (bgmEnabled && groupFiles.size > 1) {
+                        playBgm(key, forceRotate = true)
+                    }
+                }
                 prepare()
                 start()
             }
             bgmPlayer = mp
             currentMood = key
+            currentTrackPath = targetFile.absolutePath
         }
     }
 

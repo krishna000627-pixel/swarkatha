@@ -15,12 +15,22 @@ import com.krishna.swarkatha.audio.BgmSfxEngine
 import com.krishna.swarkatha.audio.MultiVoiceTtsEngine
 import com.krishna.swarkatha.audio.PlaybackNotificationService
 import com.krishna.swarkatha.data.CastVoiceConfig
+import com.krishna.swarkatha.data.GlossaryRule
+import com.krishna.swarkatha.data.ManifestTools
+import com.krishna.swarkatha.data.VoicePreset
+import com.krishna.swarkatha.data.GlossaryRule
+import com.krishna.swarkatha.data.ManifestTools
+import com.krishna.swarkatha.data.VoicePreset
 import com.krishna.swarkatha.data.ManifestRepository
 import com.krishna.swarkatha.data.PlayerUiState
 import com.krishna.swarkatha.data.PrefsStore
 import com.krishna.swarkatha.data.SpeakerRole
 import com.krishna.swarkatha.data.TtsVoiceInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +54,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var activeSynthKey: String? = null
     private var activeSynthUtteranceId: String? = null
     private val LOOKAHEAD_LINES = 6
+    private var sleepTimerJob: Job? = null
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -105,7 +116,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             sfxEnabled = prefs.sfxEnabled,
             globalSpeed = prefs.globalSpeed,
             castConfigs = cast,
-            chapterProgress = progress
+            chapterProgress = progress,
+            glossaryRules = ManifestTools.DEFAULT_GLOSSARY
         )
     }
 
@@ -560,11 +572,112 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(globalSpeed = next) }
     }
 
+
+    fun applyVoicePreset(preset: VoicePreset) {
+        val updated = mapOf(
+            SpeakerRole.N to (_state.value.castConfigs[SpeakerRole.N] ?: CastVoiceConfig()).copy(rate = preset.nRate, pitch = preset.nPitch),
+            SpeakerRole.M to (_state.value.castConfigs[SpeakerRole.M] ?: CastVoiceConfig()).copy(rate = preset.mRate, pitch = preset.mPitch),
+            SpeakerRole.F to (_state.value.castConfigs[SpeakerRole.F] ?: CastVoiceConfig()).copy(rate = preset.fRate, pitch = preset.fPitch)
+        )
+        updated.forEach { (role, cfg) -> prefs.setCastConfig(role, cfg) }
+        clearPreloadCache()
+        _state.update { it.copy(castConfigs = updated, infoMessage = "Applied ${preset.name} voice preset") }
+    }
+
+    fun importBgmToGroup(groupName: String, uris: List<Uri>) {
+        val albumId = _state.value.selectedAlbumId ?: return
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val added = repo.importBgmToGroup(albumId, groupName, uris)
+            val albums = repo.loadAlbums()
+            val cur = albums.firstOrNull { it.id == albumId }
+            if (cur != null) {
+                bgmSfx.loadAlbumAudio(cur.bgmDirPath, cur.sfxDirPath)
+            }
+            _state.update {
+                it.copy(
+                    albums = albums,
+                    infoMessage = "Added $added track(s) to BGM group '$groupName'"
+                )
+            }
+        }
+    }
+
+    fun cycleSleepTimer() {
+        val options = listOf(0, 15, 30, 60)
+        val cur = _state.value.sleepTimerRemainingMin
+        val next = when {
+            cur <= 0 -> 15
+            cur <= 15 -> 30
+            cur <= 30 -> 60
+            else -> 0
+        }
+        sleepTimerJob?.cancel()
+        _state.update { it.copy(sleepTimerRemainingMin = next) }
+        if (next > 0) {
+            sleepTimerJob = viewModelScope.launch {
+                var rem = next
+                while (rem > 0) {
+                    delay(60_000L)
+                    rem--
+                    _state.update { it.copy(sleepTimerRemainingMin = rem) }
+                    if (rem == 0) pause()
+                }
+            }
+        }
+    }
+
+    fun scanActiveAlbum() {
+        val albumId = _state.value.selectedAlbumId ?: return
+        val rules = _state.value.glossaryRules
+        viewModelScope.launch(Dispatchers.IO) {
+            val rep = ManifestTools.scanAlbum(repo.getAlbumDir(albumId), rules)
+            _state.update { it.copy(auditReport = rep) }
+        }
+    }
+
+    fun fixActiveAlbum() {
+        val albumId = _state.value.selectedAlbumId ?: return
+        val rules = _state.value.glossaryRules
+        pause()
+        clearPreloadCache()
+        viewModelScope.launch(Dispatchers.IO) {
+            val rep = ManifestTools.fixAlbum(repo.getAlbumDir(albumId), rules)
+            val reloaded = repo.loadChapters(albumId)
+            _state.update {
+                it.copy(
+                    chapters = reloaded,
+                    auditReport = rep,
+                    infoMessage = rep.lastFixSummary
+                )
+            }
+        }
+    }
+
+    fun addGlossaryRule(find: String, replace: String) {
+        if (find.isBlank()) return
+        _state.update { it.copy(glossaryRules = it.glossaryRules + GlossaryRule(find, replace)) }
+    }
+
+    fun removeGlossaryRule(rule: GlossaryRule) {
+        _state.update { it.copy(glossaryRules = it.glossaryRules.filterNot { r -> r == rule }) }
+    }
+
+    fun clearPreloadBufferManually() {
+        clearPreloadCache()
+        _state.update { it.copy(infoMessage = "Preload buffer cleared") }
+    }
+
+    fun clearInfoMessage() {
+        _state.update { it.copy(infoMessage = null) }
+    }
+
     override fun onCleared() {
         super.onCleared()
         runCatching { getApplication<Application>().unregisterReceiver(mediaReceiver) }
         PlaybackNotificationService.stop(getApplication())
         releaseVoicePlayer()
+        sleepTimerJob?.cancel()
         clearPreloadCache()
         ttsEngine.release()
         bgmSfx.release()

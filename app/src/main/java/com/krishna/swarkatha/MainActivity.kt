@@ -28,6 +28,8 @@ import com.krishna.swarkatha.ui.components.AlbumCoverImage
 import com.krishna.swarkatha.ui.screens.CastSheet
 import com.krishna.swarkatha.ui.screens.LibraryScreen
 import com.krishna.swarkatha.ui.screens.PlayerScreen
+import com.krishna.swarkatha.ui.screens.ToolsSheet
+import com.krishna.swarkatha.ui.screens.ToolsSheet
 import com.krishna.swarkatha.ui.theme.*
 
 class MainActivity : ComponentActivity() {
@@ -40,6 +42,10 @@ class MainActivity : ComponentActivity() {
                 val state by vm.state.collectAsState()
                 var showPlayer by remember { mutableStateOf(false) }
                 var showCastSheet by remember { mutableStateOf(false) }
+                var showToolsSheet by remember { mutableStateOf(false) }
+                var pendingBgmGroup by remember { mutableStateOf("calm") }
+                var showToolsSheet by remember { mutableStateOf(false) }
+                var pendingBgmGroup by remember { mutableStateOf("calm") }
 
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
@@ -61,6 +67,18 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.OpenMultipleDocuments()
                 ) { uris ->
                     if (uris.isNotEmpty()) vm.importPack(uris, intoCurrentAlbum = true)
+                }
+
+                val bgmGroupLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenMultipleDocuments()
+                ) { uris ->
+                    if (uris.isNotEmpty()) vm.importBgmToGroup(pendingBgmGroup, uris)
+                }
+
+                val bgmGroupLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenMultipleDocuments()
+                ) { uris ->
+                    if (uris.isNotEmpty()) vm.importBgmToGroup(pendingBgmGroup, uris)
                 }
 
                 val coverPickerLauncher = rememberLauncherForActivityResult(
@@ -86,6 +104,7 @@ class MainActivity : ComponentActivity() {
                             onSeekLine = { vm.seekToLine(it) },
                             onOpenCast = { showCastSheet = true },
                             onCycleSpeed = { vm.cycleGlobalSpeed() },
+                            onCycleSleepTimer = { vm.cycleSleepTimer() },
                             onBackToLibrary = { showPlayer = false }
                         )
                     } else {
@@ -219,11 +238,22 @@ class MainActivity : ComponentActivity() {
                         CastSheet(
                             state = state,
                             onDismiss = { showCastSheet = false },
+                            onApplyPreset = { vm.applyVoicePreset(it) },
                             onUpdateCast = { role, cfg -> vm.updateCastConfig(role, cfg) },
                             onTestThreeVoices = { vm.testThreeVoices() },
                             onBgmEnabledChange = { vm.updateBgmEnabled(it) },
                             onBgmVolumeChange = { vm.updateBgmVolume(it) },
-                            onSfxEnabledChange = { vm.updateSfxEnabled(it) }
+                            onSfxEnabledChange = { vm.updateSfxEnabled(it) },
+                            onImportBgmGroup = { grp ->
+                                pendingBgmGroup = grp
+                                bgmGroupLauncher.launch(arrayOf("audio/*", "*/*"))
+                            },
+                            onOpenTools = {
+                                showCastSheet = false
+                                showToolsSheet = true
+                                vm.scanActiveAlbum()
+                            },
+                            onClearCache = { vm.clearPreloadBufferManually() }
                         )
                     }
                 }
