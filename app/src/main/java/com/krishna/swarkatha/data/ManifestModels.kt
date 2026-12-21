@@ -83,6 +83,7 @@ data class PlayerUiState(
     val isImporting: Boolean = false,
     val isTtsReady: Boolean = false,
     val ttsStatusText: String = "Initializing Hindi TTS...",
+    val preloadedAhead: Int = 0,
     val activeBgm: String = "calm",
     val bgmEnabled: Boolean = true,
     val bgmVolume: Float = 0.22f,

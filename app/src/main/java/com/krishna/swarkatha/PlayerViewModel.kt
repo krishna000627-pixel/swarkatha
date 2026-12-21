@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -24,13 +26,24 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = ManifestRepository(application)
     private val prefs = PrefsStore(application)
     private val bgmSfx = BgmSfxEngine()
+    private val preloadDir: File = File(application.cacheDir, "tts_preload").apply {
+        deleteRecursively()
+        mkdirs()
+    }
+
     private var activeUtteranceId: String? = null
+    private var voicePlayer: MediaPlayer? = null
+    private val preloadedFiles = LinkedHashMap<String, File>()
+    private var activeSynthKey: String? = null
+    private var activeSynthUtteranceId: String? = null
+    private val LOOKAHEAD_LINES = 6
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -39,6 +52,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         context = application,
         onReady = { voices, statusMsg -> handleTtsReady(voices, statusMsg) },
         onUtteranceDone = { uttId -> handleUtteranceDone(uttId) },
+        onSynthDone = { uttId, file -> handleSynthDone(uttId, file) },
         onError = { msg -> _state.update { it.copy(ttsStatusText = msg, isPlaying = false) } }
     )
 
@@ -95,6 +109,140 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    private fun lineCacheKey(chapterId: String, lineIndex: Int): String = "${chapterId}__${lineIndex}"
+
+    private fun updatePreloadBadge() {
+        val st = _state.value
+        val ch = st.currentChapter
+        if (ch == null) {
+            _state.update { it.copy(preloadedAhead = 0) }
+            return
+        }
+        var count = 0
+        for (offset in 1..LOOKAHEAD_LINES) {
+            val idx = st.currentLineIndex + offset
+            if (idx < ch.lineCount && preloadedFiles[lineCacheKey(ch.id, idx)]?.exists() == true) {
+                count++
+            }
+        }
+        _state.update { it.copy(preloadedAhead = count) }
+    }
+
+    private fun clearPreloadCache() {
+        activeSynthKey = null
+        activeSynthUtteranceId = null
+        preloadedFiles.values.forEach { runCatching { it.delete() } }
+        preloadedFiles.clear()
+        runCatching {
+            preloadDir.listFiles()?.forEach { it.delete() }
+        }
+        _state.update { it.copy(preloadedAhead = 0) }
+    }
+
+    private fun pruneOldPreloaded(chapterId: String, currentIdx: Int) {
+        val iter = preloadedFiles.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            val parts = entry.key.split("__")
+            val ch = parts.dropLast(1).joinToString("__")
+            val idx = parts.lastOrNull()?.toIntOrNull() ?: -1
+            val keep = (ch == chapterId && idx in currentIdx..(currentIdx + LOOKAHEAD_LINES + 2))
+            if (!keep) {
+                runCatching { entry.value.delete() }
+                iter.remove()
+            }
+        }
+    }
+
+    private fun pumpPreloadQueue() {
+        val st = _state.value
+        if (!st.isTtsReady || activeSynthKey != null) return
+        val ch = st.currentChapter ?: return
+
+        for (offset in 1..LOOKAHEAD_LINES) {
+            val targetIdx = st.currentLineIndex + offset
+            if (targetIdx >= ch.lineCount) break
+            val key = lineCacheKey(ch.id, targetIdx)
+            val existing = preloadedFiles[key]
+            if (existing != null && existing.exists() && existing.length() > 100L) continue
+
+            val line = ch.lines.getOrNull(targetIdx) ?: continue
+            val config = st.castConfigs[line.role] ?: CastVoiceConfig(rate = line.role.defaultRate, pitch = line.role.defaultPitch)
+            val outFile = File(preloadDir, "pre_${key.hashCode()}_${targetIdx}.wav")
+            val uttId = "pre_${key}_${System.nanoTime()}"
+            activeSynthKey = key
+            activeSynthUtteranceId = uttId
+
+            val started = ttsEngine.synthesizeToFile(
+                text = line.text,
+                config = config,
+                globalSpeed = st.globalSpeed,
+                outputFile = outFile,
+                utteranceId = uttId
+            )
+            if (!started) {
+                activeSynthKey = null
+                activeSynthUtteranceId = null
+                runCatching { outFile.delete() }
+            }
+            return
+        }
+        updatePreloadBadge()
+    }
+
+    private fun handleSynthDone(utteranceId: String, file: File?) {
+        if (utteranceId != activeSynthUtteranceId) return
+        val key = activeSynthKey
+        activeSynthKey = null
+        activeSynthUtteranceId = null
+
+        if (key != null && file != null && file.exists() && file.length() > 100L) {
+            preloadedFiles[key] = file
+        }
+        updatePreloadBadge()
+        if (_state.value.isPlaying) {
+            pumpPreloadQueue()
+        }
+    }
+
+    private fun releaseVoicePlayer() {
+        runCatching {
+            voicePlayer?.stop()
+            voicePlayer?.release()
+        }
+        voicePlayer = null
+    }
+
+    private fun playWavFile(file: File): Boolean {
+        releaseVoicePlayer()
+        return runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(file.absolutePath)
+                setOnCompletionListener {
+                    if (_state.value.isPlaying) {
+                        advanceLine(autoNextChapter = true)
+                    }
+                }
+                setOnErrorListener { _, _, _ ->
+                    if (_state.value.isPlaying) {
+                        advanceLine(autoNextChapter = true)
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            voicePlayer = mp
+            true
+        }.getOrDefault(false)
+    }
+
     private fun syncNotification() {
         val st = _state.value
         val ch = st.currentChapter ?: return
@@ -132,6 +280,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun selectAlbum(albumId: String) {
         val album = _state.value.albums.firstOrNull { it.id == albumId } ?: return
         pause()
+        clearPreloadCache()
         val chapters = repo.loadChapters(album.id)
         bgmSfx.loadAlbumAudio(album.bgmDirPath, album.sfxDirPath)
         val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
@@ -150,6 +299,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteAlbum(albumId: String) {
         pause()
+        clearPreloadCache()
         repo.deleteAlbum(albumId)
         val albums = repo.loadAlbums()
         val next = albums.firstOrNull()
@@ -212,6 +362,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectChapter(chapterId: String, startPlaying: Boolean = true) {
         val target = _state.value.chapters.firstOrNull { it.id == chapterId } ?: return
+        clearPreloadCache()
         val savedLine = (_state.value.chapterProgress[chapterId] ?: 0).coerceIn(0, (target.lineCount - 1).coerceAtLeast(0))
         prefs.lastChapterId = chapterId
         _state.update {
@@ -237,6 +388,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun pause() {
         activeUtteranceId = null
+        activeSynthKey = null
+        activeSynthUtteranceId = null
+        releaseVoicePlayer()
         ttsEngine.stop()
         bgmSfx.pauseBgm()
         _state.update { it.copy(isPlaying = false) }
@@ -291,6 +445,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val curChIdx = state.chapters.indexOfFirst { it.id == chapter.id }
             val nextCh = state.chapters.getOrNull(curChIdx + 1)
             if (nextCh != null) {
+                clearPreloadCache()
                 prefs.lastChapterId = nextCh.id
                 prefs.setChapterLine(nextCh.id, 0)
                 _state.update {
@@ -322,8 +477,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             bgmSfx.playSfx(line.sfx)
         }
 
+        pruneOldPreloaded(chapter.id, line.index)
+        syncNotification()
+
+        // 1. Gapless path: if this line is already pre-rendered to WAV, play instantly & preload ahead!
+        val cachedKey = lineCacheKey(chapter.id, line.index)
+        val cachedFile = preloadedFiles[cachedKey]
+        if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 100L) {
+            activeUtteranceId = null
+            ttsEngine.stop()
+            activeSynthKey = null
+            activeSynthUtteranceId = null
+            if (playWavFile(cachedFile)) {
+                updatePreloadBadge()
+                pumpPreloadQueue()
+                return
+            }
+        }
+
+        // 2. Fallback path: speak live immediately without waiting, then preload next lines right after
+        releaseVoicePlayer()
         val uttId = "utt_${chapter.id}_${line.index}_${System.nanoTime()}"
         activeUtteranceId = uttId
+        activeSynthKey = null
+        activeSynthUtteranceId = null
         ttsEngine.speak(
             text = line.text,
             role = line.role,
@@ -332,17 +509,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             queueFlush = true,
             utteranceId = uttId
         )
-        syncNotification()
+        updatePreloadBadge()
     }
 
     fun updateSearch(query: String) = _state.update { it.copy(searchQuery = query) }
 
     fun updateCastConfig(role: SpeakerRole, config: CastVoiceConfig) {
         prefs.setCastConfig(role, config)
+        clearPreloadCache()
         _state.update { it.copy(castConfigs = it.castConfigs + (role to config)) }
     }
 
     fun testThreeVoices() {
+        releaseVoicePlayer()
         val cast = _state.value.castConfigs
         val speed = _state.value.globalSpeed
         ttsEngine.stop()
@@ -377,6 +556,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val nextIdx = speeds.indexOfFirst { kotlin.math.abs(it - cur) < 0.05f }
         val next = speeds[(nextIdx + 1) % speeds.size]
         prefs.globalSpeed = next
+        clearPreloadCache()
         _state.update { it.copy(globalSpeed = next) }
     }
 
@@ -384,6 +564,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
         runCatching { getApplication<Application>().unregisterReceiver(mediaReceiver) }
         PlaybackNotificationService.stop(getApplication())
+        releaseVoicePlayer()
+        clearPreloadCache()
         ttsEngine.release()
         bgmSfx.release()
     }

@@ -173,7 +173,7 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Line ${cur + 1} / $total", style = MaterialTheme.typography.labelMedium, color = TextMuted)
+                Text("Line ${cur + 1} / $total • BUF +${state.preloadedAhead}", style = MaterialTheme.typography.labelMedium, color = if (state.preloadedAhead > 0) AccentAmber else TextMuted)
                 Text(
                     text = if (state.bgmEnabled) "BGM: ${state.activeBgm.uppercase()}" else "BGM OFF",
                     style = MaterialTheme.typography.labelMedium,
