@@ -115,7 +115,7 @@ fun LibraryScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 118.dp)
+            contentPadding = PaddingValues(bottom = 128.dp)
         ) {
             // Clean SimpMusic Top Bar
             item {
@@ -238,9 +238,9 @@ fun LibraryScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                             modifier = Modifier.height(48.dp)
                         ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Import Story Pack", fontWeight = FontWeight.Bold)
+                            Text("Import Story Pack", color = Color.Black, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -584,7 +584,7 @@ fun LibraryScreen(
                                 shape = RoundedCornerShape(50),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
                             ) {
-                                Text("+ Add Chapters", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text("+ Add Chapters", color = Color.Black, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = { onDeleteAlbum(activeAlbum) },
@@ -643,9 +643,22 @@ private fun TabLabel(title: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun DetailRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = TextMuted, fontSize = 13.sp)
-        Text(value, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text(label, color = TextMuted, fontSize = 13.sp, modifier = Modifier.width(108.dp))
+        Text(
+            text = value,
+            color = TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 

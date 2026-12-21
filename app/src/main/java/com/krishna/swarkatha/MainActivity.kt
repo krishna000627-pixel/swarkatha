@@ -153,14 +153,23 @@ class MainActivity : ComponentActivity() {
                                 (state.currentLineIndex.toFloat() / cur.lineCount.toFloat()).coerceIn(0f, 1f)
                             } else 0f
 
-                            Surface(
+                            Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            colors = listOf(Color.Transparent, Color(0xCC000000), Color(0xFF000000))
+                                        )
+                                    )
                                     .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                            Surface(
+                                modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { showPlayer = true },
                                 shape = RoundedCornerShape(18.dp),
-                                color = GlassFillStrong,
+                                color = Color(0xF014141A),
                                 border = BorderStroke(0.75.dp, GlassStroke),
                                 shadowElevation = 16.dp
                             ) {
@@ -179,7 +188,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                             Text(
-                                                text = "Ep ${cur.number}: ${cur.title}",
+                                                text = if (cur.title.startsWith("अध्याय") || cur.title.startsWith("Ep ")) cur.title else "Ep ${cur.number}: ${cur.title}",
                                                 color = TextPrimary,
                                                 fontSize = 13.5.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -221,6 +230,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                            }
                         }
                     }
 
@@ -247,7 +257,7 @@ class MainActivity : ComponentActivity() {
                                 Button(
                                     onClick = { vm.dismissImportSummary() },
                                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                                ) { Text("Done", fontWeight = FontWeight.Bold) }
+                                ) { Text("Done", color = Color.Black, fontWeight = FontWeight.Bold) }
                             }
                         )
                     }
