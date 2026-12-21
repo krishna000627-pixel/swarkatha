@@ -6,11 +6,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
@@ -20,10 +23,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.krishna.swarkatha.ui.components.AlbumCoverImage
 import com.krishna.swarkatha.ui.screens.CastSheet
 import com.krishna.swarkatha.ui.screens.LibraryScreen
@@ -41,6 +46,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
             DivyaAmarTheme {
                 val context = LocalContext.current
@@ -140,50 +146,79 @@ class MainActivity : ComponentActivity() {
                             onResumeClick = { showPlayer = true }
                         )
 
+                        // Floating frosted-glass SimpMusic Mini-Player
                         val cur = state.currentChapter
                         if (cur != null) {
+                            val progress = if (cur.lineCount > 0) {
+                                (state.currentLineIndex.toFloat() / cur.lineCount.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+
                             Surface(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .padding(14.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
                                     .fillMaxWidth()
                                     .clickable { showPlayer = true },
-                                shape = RoundedCornerShape(20.dp),
-                                color = CardElevated,
-                                shadowElevation = 10.dp
+                                shape = RoundedCornerShape(18.dp),
+                                color = GlassFillStrong,
+                                border = BorderStroke(0.75.dp, GlassStroke),
+                                shadowElevation = 16.dp
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    AlbumCoverImage(
-                                        coverPath = state.selectedAlbum?.coverPath,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                                Column {
+                                    Row(
+                                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        AlbumCoverImage(
+                                            coverPath = state.selectedAlbum?.coverPath,
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text(
+                                                text = "Ep ${cur.number}: ${cur.title}",
+                                                color = TextPrimary,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = state.currentLine?.text ?: "Line ${state.currentLineIndex + 1}/${cur.lineCount}",
+                                                color = TextSecondary,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Surface(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clickable { vm.togglePlayPause() },
+                                            shape = CircleShape,
+                                            color = Color.White
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Play/Pause",
+                                                    tint = Color.Black,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(2.dp),
+                                        color = AccentAmber,
+                                        trackColor = Color(0x22FFFFFF)
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Ep ${cur.number} • Line ${state.currentLineIndex + 1}/${cur.lineCount}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = AccentAmber
-                                        )
-                                        Text(
-                                            text = state.currentLine?.text ?: cur.title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    IconButton(onClick = { vm.togglePlayPause() }) {
-                                        Icon(
-                                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = "Play/Pause",
-                                            tint = AccentOrange,
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -211,7 +246,7 @@ class MainActivity : ComponentActivity() {
                             confirmButton = {
                                 Button(
                                     onClick = { vm.dismissImportSummary() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = ObsidianBg)
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
                                 ) { Text("Done", fontWeight = FontWeight.Bold) }
                             }
                         )
@@ -224,7 +259,7 @@ class MainActivity : ComponentActivity() {
                             title = { Text("SwarKatha", color = AccentAmber) },
                             text = { Text(msg, color = TextPrimary) },
                             confirmButton = {
-                                TextButton(onClick = { vm.clearInfoMessage() }) { Text("OK", color = AccentOrange) }
+                                TextButton(onClick = { vm.clearInfoMessage() }) { Text("OK", color = Color.White) }
                             }
                         )
                     }

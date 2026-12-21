@@ -2,30 +2,35 @@ package com.krishna.swarkatha.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Dribbble dark violet / indigo gradient palette paired with Pocket FM layout
-val ObsidianBg = Color(0xFF070414)
-val DeepSurface = Color(0xFF100A29)
-val CardSurface = Color(0xFF19123B)
-val CardElevated = Color(0xFF261C57)
-val CardBorder = Color(0xFF3B2E78)
+// SimpMusic-inspired AMOLED black + translucent liquid-glass palette
+// Existing token names are kept intact so all sheets/components stay compatible.
+val ObsidianBg = Color(0xFF000000)       // Pure AMOLED black
+val DeepSurface = Color(0xFF0C0C10)      // Sheet / dialog base
+val CardSurface = Color(0xFF14141A)      // Subtle raised row / surface
+val CardElevated = Color(0xFF1E1E28)     // Active highlight / chip fill
+val CardBorder = Color(0x26FFFFFF)       // Hairline white glass stroke
 
-val PurpleGlowTop = Color(0xFF321E75)
-val PurpleGlowMid = Color(0xFF180E3E)
+val GlassFill = Color(0x1CFFFFFF)        // Frosted liquid-glass fill
+val GlassFillStrong = Color(0xE614141A)  // Mini-player / bar backing
+val GlassStroke = Color(0x29FFFFFF)      // Crisp translucent rim
 
-// Vibrant violet-magenta primary accents (replaces old orange smoothly across whole app)
-val AccentOrange = Color(0xFF9D4EDD)
-val AccentAmber = Color(0xFFD8B4FE)
-val AccentPink = Color(0xFFEC4899)
-val AccentGlow = Color(0x559D4EDD)
+val PurpleGlowTop = Color(0xFF2B145A)    // Fallback ambient top glow
+val PurpleGlowMid = Color(0xFF120826)    // Fallback ambient mid fade
 
-val TextPrimary = Color(0xFFF8F7FF)
-val TextSecondary = Color(0xFFC4BBE0)
-val TextMuted = Color(0xFF8C82B0)
+// Vibrant violet + soft lavender + rose accents on AMOLED black
+val AccentOrange = Color(0xFF8B5CF6)     // Primary accent (vivid violet)
+val AccentAmber = Color(0xFFC4B5FD)      // Soft lavender highlight
+val AccentPink = Color(0xFFF43F5E)       // Energetic rose-coral CTA accent
+val AccentGlow = Color(0x448B5CF6)
+
+val TextPrimary = Color(0xFFFFFFFF)
+val TextSecondary = Color(0xFFB3B3C2)
+val TextMuted = Color(0xFF717182)
 
 // Speaker badge colors
-val NarratorColor = Color(0xFF818CF8) // Indigo for N:
-val MaleColor = Color(0xFFFBBF24)     // Gold for M:
-val FemaleColor = Color(0xFFF472B6)   // Rose for F:
+val NarratorColor = Color(0xFF818CF8)    // Indigo for N:
+val MaleColor = Color(0xFFFBBF24)        // Gold for M:
+val FemaleColor = Color(0xFFF472B6)      // Rose for F:
 
 // BGM mood colors
 val MoodCalm = Color(0xFF38BDF8)
