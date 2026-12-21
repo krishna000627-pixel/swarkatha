@@ -39,6 +39,16 @@ import com.krishna.swarkatha.ui.theme.*
 class MainActivity : ComponentActivity() {
     private val vm: PlayerViewModel by viewModels()
 
+    override fun onPause() {
+        super.onPause()
+        vm.persistPlaybackPositionNow()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        vm.persistPlaybackPositionNow()
+    }
+
     override fun onResume() {
         super.onResume()
         vm.refreshBatteryStatus()
@@ -157,12 +167,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .background(
-                                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                                            colors = listOf(Color.Transparent, Color(0xCC000000), Color(0xFF000000))
-                                        )
-                                    )
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    .padding(start = 14.dp, end = 14.dp, bottom = 78.dp)
                             ) {
                             Surface(
                                 modifier = Modifier

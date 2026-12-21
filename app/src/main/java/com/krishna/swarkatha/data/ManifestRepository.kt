@@ -201,7 +201,14 @@ class ManifestRepository(private val context: Context) {
                                 }
                                 lowerPath.contains("/bgm/") || lowerBase.endsWith(".mp3") || lowerBase.endsWith(".m4a") -> {
                                     if (lowerBase.endsWith(".mp3") || lowerBase.endsWith(".wav") || lowerBase.endsWith(".m4a") || lowerBase.endsWith(".ogg")) {
-                                        File(bgmDir, baseName).writeBytes(zis.readBytes())
+                                        val afterBgm = if (path.contains("/bgm/", ignoreCase = true)) {
+                                            path.substringAfter("/bgm/", "").ifBlank { path.substringAfter("/BGM/", "") }
+                                        } else ""
+                                        val subDir = if (afterBgm.contains('/')) {
+                                            val grp = sanitizeId(afterBgm.substringBefore('/').trim())
+                                            if (grp.isNotBlank()) File(bgmDir, grp).apply { mkdirs() } else bgmDir
+                                        } else bgmDir
+                                        File(subDir, baseName).writeBytes(zis.readBytes())
                                         bgm++
                                     }
                                 }
@@ -235,6 +242,7 @@ class ManifestRepository(private val context: Context) {
 
         val title = metaObj?.optString("title").orEmpty().ifBlank { dir.name.replace('_', ' ') }
         val author = metaObj?.optString("author").orEmpty()
+        val description = metaObj?.optString("description").orEmpty().ifBlank { metaObj?.optString("synopsis").orEmpty() }
 
         val coverFile = dir.listFiles()?.firstOrNull { f ->
             f.isFile && (f.nameWithoutExtension.equals("cover", true) || f.nameWithoutExtension.equals("icon", true)) &&
@@ -274,6 +282,7 @@ class ManifestRepository(private val context: Context) {
             id = dir.name,
             title = title,
             author = author,
+            description = description,
             coverPath = coverFile?.absolutePath,
             bgmDirPath = if (bgmDir.exists()) bgmDir.absolutePath else null,
             sfxDirPath = if (sfxDir.exists()) sfxDir.absolutePath else null,

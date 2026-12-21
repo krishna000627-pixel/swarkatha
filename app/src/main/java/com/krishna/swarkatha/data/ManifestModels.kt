@@ -36,6 +36,16 @@ data class VoicePreset(
     }
 }
 
+data class BookmarkItem(
+    val id: String,
+    val chapterId: String,
+    val chapterNumber: Int,
+    val chapterTitle: String,
+    val lineIndex: Int,
+    val text: String,
+    val roleCode: String
+)
+
 data class GlossaryRule(
     val find: String,
     val replace: String
@@ -83,6 +93,7 @@ data class AlbumPack(
     val id: String,
     val title: String,
     val author: String = "",
+    val description: String = "",
     val coverPath: String? = null,
     val bgmDirPath: String? = null,
     val sfxDirPath: String? = null,
@@ -138,6 +149,7 @@ data class PlayerUiState(
     ),
     val chapterProgress: Map<String, Int> = emptyMap(),
     val glossaryRules: List<GlossaryRule> = emptyList(),
+    val bookmarks: List<BookmarkItem> = emptyList(),
     val auditReport: AuditReport? = null,
     val lastImportSummary: ImportSummary? = null,
     val infoMessage: String? = null,

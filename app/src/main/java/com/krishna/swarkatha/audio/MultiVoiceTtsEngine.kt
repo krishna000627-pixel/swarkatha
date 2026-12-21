@@ -1,6 +1,7 @@
 package com.krishna.swarkatha.audio
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -28,6 +29,16 @@ class MultiVoiceTtsEngine(
     private var isLiveReady = false
     private var isPreloadReady = false
     private val pendingSynthFiles = mutableMapOf<String, File>()
+    private var lastLiveVoice: String? = null
+    private var lastLiveRate: Float = -1f
+    private var lastLivePitch: Float = -1f
+    private var lastPreloadVoice: String? = null
+    private var lastPreloadRate: Float = -1f
+    private var lastPreloadPitch: Float = -1f
+    private val speechAttrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
 
     init {
         val appCtx = context.applicationContext
@@ -39,6 +50,7 @@ class MultiVoiceTtsEngine(
                     return@post
                 }
                 val engine = liveTts ?: return@post
+                engine.setAudioAttributes(speechAttrs)
                 val hindiLocale = Locale("hi", "IN")
                 val langResult = engine.setLanguage(hindiLocale)
                 val voices = engine.voices.orEmpty()
@@ -46,6 +58,8 @@ class MultiVoiceTtsEngine(
                     .sortedWith(
                         compareByDescending<Voice> { it.locale.language == "hi" && it.locale.country == "IN" }
                             .thenByDescending { it.locale.language == "hi" }
+                            .thenByDescending { !it.isNetworkConnectionRequired }
+                            .thenByDescending { it.quality }
                             .thenBy { it.name }
                     )
                 voiceMap = sorted.associateBy { it.name }
@@ -99,6 +113,7 @@ class MultiVoiceTtsEngine(
             mainHandler.post {
                 if (status != TextToSpeech.SUCCESS) return@post
                 val engine = preloadTts ?: return@post
+                engine.setAudioAttributes(speechAttrs)
                 engine.setLanguage(Locale("hi", "IN"))
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
@@ -132,16 +147,43 @@ class MultiVoiceTtsEngine(
     }
 
     private fun applyVoiceConfig(engine: TextToSpeech, config: CastVoiceConfig, globalSpeed: Float) {
-        val selectedVoice = voiceMap[config.voiceName]
-        if (selectedVoice != null) {
-            engine.voice = selectedVoice
-        } else {
-            engine.language = Locale("hi", "IN")
-        }
+        val isLive = engine === liveTts
+        val targetVoiceKey = config.voiceName.ifBlank { "__default__" }
         val finalRate = (config.rate * globalSpeed).coerceIn(0.5f, 2.2f)
         val finalPitch = config.pitch.coerceIn(0.5f, 1.8f)
-        engine.setSpeechRate(finalRate)
-        engine.setPitch(finalPitch)
+
+        val prevVoice = if (isLive) lastLiveVoice else lastPreloadVoice
+        val prevRate = if (isLive) lastLiveRate else lastPreloadRate
+        val prevPitch = if (isLive) lastLivePitch else lastPreloadPitch
+
+        if (prevVoice != targetVoiceKey) {
+            val selectedVoice = voiceMap[config.voiceName]
+            if (selectedVoice != null) engine.voice = selectedVoice else engine.language = Locale("hi", "IN")
+            if (isLive) lastLiveVoice = targetVoiceKey else lastPreloadVoice = targetVoiceKey
+        }
+        if (prevRate != finalRate) {
+            engine.setSpeechRate(finalRate)
+            if (isLive) lastLiveRate = finalRate else lastPreloadRate = finalRate
+        }
+        if (prevPitch != finalPitch) {
+            engine.setPitch(finalPitch)
+            if (isLive) lastLivePitch = finalPitch else lastPreloadPitch = finalPitch
+        }
+    }
+
+    private fun polishForSpeech(raw: String): String {
+        return raw
+            .replace(Regex("""<[^>]+>"""), " ")
+            .replace(Regex("""^[NMF]\s*:\s*"""), "")
+            .replace("॥", "। ")
+            .replace("|", "। ")
+            .replace("...", ", ")
+            .replace("…", ", ")
+            .replace("—", ", ")
+            .replace("–", ", ")
+            .replace(Regex("""\*+"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
     }
 
     fun speak(
@@ -156,7 +198,9 @@ class MultiVoiceTtsEngine(
         if (!isLiveReady) return utteranceId
         applyVoiceConfig(engine, config, globalSpeed)
         val mode = if (queueFlush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        engine.speak(text, mode, null, utteranceId)
+        val clean = polishForSpeech(text)
+        if (clean.isEmpty()) { mainHandler.post { onUtteranceDone(utteranceId) }; return utteranceId }
+        engine.speak(clean, mode, null, utteranceId)
         return utteranceId
     }
 
@@ -172,7 +216,9 @@ class MultiVoiceTtsEngine(
         return runCatching {
             applyVoiceConfig(engine, config, globalSpeed)
             pendingSynthFiles[utteranceId] = outputFile
-            val res = engine.synthesizeToFile(text, null, outputFile, utteranceId)
+            val res = val clean = polishForSpeech(text)
+            if (clean.isEmpty()) { pendingSynthFiles.remove(utteranceId); return@runCatching false }
+            engine.synthesizeToFile(clean, null, outputFile, utteranceId)
             if (res == TextToSpeech.SUCCESS) {
                 true
             } else {

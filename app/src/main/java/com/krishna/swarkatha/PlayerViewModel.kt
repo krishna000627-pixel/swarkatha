@@ -16,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import com.krishna.swarkatha.audio.BgmSfxEngine
 import com.krishna.swarkatha.audio.MultiVoiceTtsEngine
 import com.krishna.swarkatha.audio.PlaybackNotificationService
+import com.krishna.swarkatha.data.BookmarkItem
 import com.krishna.swarkatha.data.CastVoiceConfig
 import com.krishna.swarkatha.data.GlossaryRule
 import com.krishna.swarkatha.data.ManifestRepository
@@ -93,7 +94,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         ContextCompat.registerReceiver(application, mediaReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
         val albums = repo.loadAlbums()
-        val initialAlbum = albums.firstOrNull { it.id == prefs.lastChapterId?.substringBefore("__") } ?: albums.firstOrNull()
+        val initialAlbum = albums.firstOrNull { it.id == prefs.lastAlbumId } ?: albums.firstOrNull { it.id == prefs.lastChapterId?.substringBefore("__") } ?: albums.firstOrNull()
         val chapters = initialAlbum?.let { repo.loadChapters(it.id) }.orEmpty()
         initialAlbum?.let { bgmSfx.loadAlbumAudio(it.bgmDirPath, it.sfxDirPath) }
 
@@ -124,7 +125,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             isBatteryUnrestricted = checkBatteryUnrestricted(),
             castConfigs = cast,
             chapterProgress = progress,
-            glossaryRules = prefs.loadGlossary()
+            glossaryRules = prefs.loadGlossary(),
+            bookmarks = prefs.loadBookmarks()
         )
         indexExistingPreloadFiles()
     }
@@ -353,7 +355,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val line = st.currentLine
         val title = "$albumTitle • Ch ${ch.number}"
         val subtitle = "${line?.role?.code ?: "N"}: ${line?.text?.take(42) ?: ch.title}"
-        PlaybackNotificationService.update(getApplication(), title, subtitle, st.isPlaying)
+        PlaybackNotificationService.update(getApplication(), title, subtitle, st.isPlaying, artist = st.selectedAlbum?.title ?: "SwarKatha", coverPath = st.selectedAlbum?.coverPath)
     }
 
     private fun handleTtsReady(voices: List<TtsVoiceInfo>, statusMsg: String) {
@@ -490,6 +492,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun pause() {
+        persistPlaybackPositionNow()
         activeUtteranceId = null
         releaseVoicePlayer()
         ttsEngine.stopLive()
@@ -646,10 +649,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             sleepTimerJob = viewModelScope.launch {
                 var rem = next
                 while (rem > 0) {
-                    delay(60_000L)
-                    rem--
-                    _state.update { it.copy(sleepTimerRemainingMin = rem) }
-                    if (rem == 0) pause()
+                    if (rem == 1) {
+                        delay(45_000L)
+                        // Gentle 15-second BGM fade-out before pausing
+                        val origVol = _state.value.bgmVolume
+                        val steps = 15
+                        for (s in steps downTo 1) {
+                            bgmSfx.configure(_state.value.bgmEnabled, origVol * (s.toFloat() / steps), _state.value.sfxEnabled)
+                            delay(1_000L)
+                        }
+                        pause()
+                        bgmSfx.configure(_state.value.bgmEnabled, origVol, _state.value.sfxEnabled)
+                        rem = 0
+                        _state.update { it.copy(sleepTimerRemainingMin = 0) }
+                    } else {
+                        delay(60_000L)
+                        rem--
+                        _state.update { it.copy(sleepTimerRemainingMin = rem) }
+                    }
                 }
             }
         }
@@ -681,6 +698,43 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val updated = _state.value.glossaryRules + GlossaryRule(find, replace)
         prefs.saveGlossary(updated)
         _state.update { it.copy(glossaryRules = updated) }
+    }
+
+    fun toggleBookmark(lineIndex: Int = _state.value.currentLineIndex) {
+        val ch = _state.value.currentChapter ?: return
+        val line = ch.lines.getOrNull(lineIndex) ?: return
+        val key = "${ch.id}__${lineIndex}"
+        val existing = _state.value.bookmarks
+        val updated = if (existing.any { it.id == key }) {
+            existing.filterNot { it.id == key }
+        } else {
+            listOf(
+                BookmarkItem(
+                    id = key,
+                    chapterId = ch.id,
+                    chapterNumber = ch.number,
+                    chapterTitle = ch.title,
+                    lineIndex = lineIndex,
+                    text = line.text,
+                    roleCode = line.role.code
+                )
+            ) + existing
+        }
+        prefs.saveBookmarks(updated)
+        _state.update { it.copy(bookmarks = updated) }
+    }
+
+    fun removeBookmark(bookmark: BookmarkItem) {
+        val updated = _state.value.bookmarks.filterNot { it.id == bookmark.id }
+        prefs.saveBookmarks(updated)
+        _state.update { it.copy(bookmarks = updated) }
+    }
+
+    fun jumpToBookmark(bookmark: BookmarkItem) {
+        val chExists = _state.value.chapters.any { it.id == bookmark.chapterId }
+        if (!chExists) return
+        selectChapter(bookmark.chapterId, startPlaying = false)
+        seekToLine(bookmark.lineIndex)
     }
 
     fun removeGlossaryRule(rule: GlossaryRule) {
@@ -755,6 +809,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         currentChapterId = chapters.firstOrNull()?.id,
                         chapterProgress = progress,
                         glossaryRules = prefs.loadGlossary(),
+                        bookmarks = prefs.loadBookmarks(),
                         infoMessage = "Backup restored (${albums.size} album(s))."
                     )
                 }
@@ -811,7 +866,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearInfoMessage() = _state.update { it.copy(infoMessage = null) }
 
+    fun persistPlaybackPositionNow() {
+        val st = _state.value
+        prefs.commitPlaybackState(st.selectedAlbumId, st.currentChapterId, st.currentLineIndex)
+    }
+
     override fun onCleared() {
+        persistPlaybackPositionNow()
         super.onCleared()
         sleepTimerJob?.cancel()
         runCatching { getApplication<Application>().unregisterReceiver(mediaReceiver) }

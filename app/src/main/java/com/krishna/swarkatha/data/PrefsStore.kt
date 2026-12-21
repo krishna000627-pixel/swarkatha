@@ -7,9 +7,13 @@ import org.json.JSONObject
 class PrefsStore(context: Context) {
     private val prefs = context.getSharedPreferences("swarkatha_prefs", Context.MODE_PRIVATE)
 
+    var lastAlbumId: String?
+        get() = prefs.getString("last_album_id", null)
+        set(value) { prefs.edit().putString("last_album_id", value).commit() }
+
     var lastChapterId: String?
         get() = prefs.getString("last_chapter_id", null)
-        set(value) = prefs.edit().putString("last_chapter_id", value).apply()
+        set(value) { prefs.edit().putString("last_chapter_id", value).commit() }
 
     var bgmEnabled: Boolean
         get() = prefs.getBoolean("bgm_enabled", true)
@@ -38,7 +42,17 @@ class PrefsStore(context: Context) {
     fun getChapterLine(chapterId: String): Int = prefs.getInt("progress_$chapterId", 0)
 
     fun setChapterLine(chapterId: String, lineIndex: Int) {
-        prefs.edit().putInt("progress_$chapterId", lineIndex).apply()
+        prefs.edit().putInt("progress_$chapterId", lineIndex).commit()
+    }
+
+    fun commitPlaybackState(albumId: String?, chapterId: String?, lineIndex: Int) {
+        val e = prefs.edit()
+        if (albumId != null) e.putString("last_album_id", albumId)
+        if (chapterId != null) {
+            e.putString("last_chapter_id", chapterId)
+            e.putInt("progress_$chapterId", lineIndex.coerceAtLeast(0))
+        }
+        e.commit()
     }
 
     fun getCastConfig(role: SpeakerRole): CastVoiceConfig {
@@ -77,6 +91,50 @@ class PrefsStore(context: Context) {
             arr.put(JSONObject().put("find", it.find).put("replace", it.replace))
         }
         prefs.edit().putString("glossary_json", arr.toString()).apply()
+    }
+
+    fun loadBookmarks(): List<BookmarkItem> {
+        val raw = prefs.getString("bookmarks_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<BookmarkItem>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "")
+                val chId = o.optString("chapterId", "")
+                if (id.isNotBlank() && chId.isNotBlank()) {
+                    list.add(
+                        BookmarkItem(
+                            id = id,
+                            chapterId = chId,
+                            chapterNumber = o.optInt("chapterNumber", 0),
+                            chapterTitle = o.optString("chapterTitle", ""),
+                            lineIndex = o.optInt("lineIndex", 0),
+                            text = o.optString("text", ""),
+                            roleCode = o.optString("roleCode", "N")
+                        )
+                    )
+                }
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveBookmarks(items: List<BookmarkItem>) {
+        val arr = JSONArray()
+        items.forEach {
+            arr.put(
+                JSONObject()
+                    .put("id", it.id)
+                    .put("chapterId", it.chapterId)
+                    .put("chapterNumber", it.chapterNumber)
+                    .put("chapterTitle", it.chapterTitle)
+                    .put("lineIndex", it.lineIndex)
+                    .put("text", it.text)
+                    .put("roleCode", it.roleCode)
+            )
+        }
+        prefs.edit().putString("bookmarks_json", arr.toString()).apply()
     }
 
     fun exportAllAsJson(): String {

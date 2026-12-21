@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
 import android.support.v4.media.MediaMetadataCompat
@@ -16,15 +18,18 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import com.krishna.swarkatha.MainActivity
+import java.io.File
 
 class PlaybackNotificationService : Service() {
 
     private var mediaSession: MediaSessionCompat? = null
+    private var cachedCoverPath: String? = null
+    private var cachedCoverBitmap: Bitmap? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
-        mediaSession = MediaSessionCompat(this, "DivyaAmarMediaSession").apply {
+        mediaSession = MediaSessionCompat(this, "SwarKathaMediaSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() = broadcastAction(ACTION_TOGGLE_PLAY)
                 override fun onPause() = broadcastAction(ACTION_TOGGLE_PLAY)
@@ -58,24 +63,57 @@ class PlaybackNotificationService : Service() {
             else -> {
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: "SwarKatha"
                 val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE) ?: "Ready"
+                val artist = intent?.getStringExtra(EXTRA_ARTIST) ?: "SwarKatha"
+                val coverPath = intent?.getStringExtra(EXTRA_COVER_PATH)
                 val isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, false) ?: false
-                val notification = buildNotification(title, subtitle, isPlaying)
+                val notification = buildNotification(title, subtitle, artist, coverPath, isPlaying)
                 startForeground(NOTIFICATION_ID, notification)
             }
         }
         return START_STICKY
     }
 
-    private fun buildNotification(title: String, subtitle: String, isPlaying: Boolean): Notification {
+    private fun loadCoverBitmap(path: String?): Bitmap? {
+        if (path.isNullOrBlank()) return null
+        if (path == cachedCoverPath && cachedCoverBitmap != null) return cachedCoverBitmap
+        val file = File(path)
+        if (!file.exists()) return null
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = BitmapFactory.decodeFile(path, opts)
+            cachedCoverPath = path
+            cachedCoverBitmap = bmp
+            bmp
+        }.getOrNull()
+    }
+
+    private fun buildNotification(
+        title: String,
+        subtitle: String,
+        artist: String,
+        coverPath: String?,
+        isPlaying: Boolean
+    ): Notification {
+        val art = loadCoverBitmap(coverPath)
         val session = mediaSession
         if (session != null) {
-            session.setMetadata(
-                MediaMetadataCompat.Builder()
-                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "दिव्य अमर अकादमी")
-                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, subtitle)
-                    .build()
-            )
+            val metaBuilder = MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, subtitle)
+            if (art != null) {
+                metaBuilder
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, art)
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, art)
+            }
+            session.setMetadata(metaBuilder.build())
             val pbState = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
             session.setPlaybackState(
                 PlaybackStateCompat.Builder()
@@ -108,10 +146,11 @@ class PlaybackNotificationService : Service() {
         val playPauseIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val playPauseLabel = if (isPlaying) "Pause" else "Play"
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title)
             .setContentText(subtitle)
+            .setSubText(artist)
             .setContentIntent(openAppIntent)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(isPlaying)
@@ -124,7 +163,8 @@ class PlaybackNotificationService : Service() {
                     .setMediaSession(session?.sessionToken)
                     .setShowActionsInCompactView(0, 1, 2)
             )
-            .build()
+        if (art != null) builder.setLargeIcon(art)
+        return builder.build()
     }
 
     private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {
@@ -163,6 +203,7 @@ class PlaybackNotificationService : Service() {
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
+        cachedCoverBitmap = null
     }
 
     companion object {
@@ -177,12 +218,23 @@ class PlaybackNotificationService : Service() {
 
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_SUBTITLE = "extra_subtitle"
+        const val EXTRA_ARTIST = "extra_artist"
+        const val EXTRA_COVER_PATH = "extra_cover_path"
         const val EXTRA_IS_PLAYING = "extra_is_playing"
 
-        fun update(context: Context, title: String, subtitle: String, isPlaying: Boolean) {
+        fun update(
+            context: Context,
+            title: String,
+            subtitle: String,
+            isPlaying: Boolean,
+            artist: String = "SwarKatha",
+            coverPath: String? = null
+        ) {
             val intent = Intent(context, PlaybackNotificationService::class.java).apply {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_SUBTITLE, subtitle)
+                putExtra(EXTRA_ARTIST, artist)
+                putExtra(EXTRA_COVER_PATH, coverPath)
                 putExtra(EXTRA_IS_PLAYING, isPlaying)
             }
             runCatching {
