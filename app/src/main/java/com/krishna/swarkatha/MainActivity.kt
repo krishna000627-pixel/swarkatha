@@ -29,7 +29,6 @@ import com.krishna.swarkatha.ui.screens.CastSheet
 import com.krishna.swarkatha.ui.screens.LibraryScreen
 import com.krishna.swarkatha.ui.screens.PlayerScreen
 import com.krishna.swarkatha.ui.screens.ToolsSheet
-import com.krishna.swarkatha.ui.screens.ToolsSheet
 import com.krishna.swarkatha.ui.theme.*
 
 class MainActivity : ComponentActivity() {
@@ -42,8 +41,6 @@ class MainActivity : ComponentActivity() {
                 val state by vm.state.collectAsState()
                 var showPlayer by remember { mutableStateOf(false) }
                 var showCastSheet by remember { mutableStateOf(false) }
-                var showToolsSheet by remember { mutableStateOf(false) }
-                var pendingBgmGroup by remember { mutableStateOf("calm") }
                 var showToolsSheet by remember { mutableStateOf(false) }
                 var pendingBgmGroup by remember { mutableStateOf("calm") }
 
@@ -67,12 +64,6 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.OpenMultipleDocuments()
                 ) { uris ->
                     if (uris.isNotEmpty()) vm.importPack(uris, intoCurrentAlbum = true)
-                }
-
-                val bgmGroupLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.OpenMultipleDocuments()
-                ) { uris ->
-                    if (uris.isNotEmpty()) vm.importBgmToGroup(pendingBgmGroup, uris)
                 }
 
                 val bgmGroupLauncher = rememberLauncherForActivityResult(
