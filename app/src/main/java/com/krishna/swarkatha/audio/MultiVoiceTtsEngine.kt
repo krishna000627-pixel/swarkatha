@@ -216,9 +216,12 @@ class MultiVoiceTtsEngine(
         return runCatching {
             applyVoiceConfig(engine, config, globalSpeed)
             pendingSynthFiles[utteranceId] = outputFile
-            val res = val clean = polishForSpeech(text)
-            if (clean.isEmpty()) { pendingSynthFiles.remove(utteranceId); return@runCatching false }
-            engine.synthesizeToFile(clean, null, outputFile, utteranceId)
+            val clean = polishForSpeech(text)
+            if (clean.isEmpty()) {
+                pendingSynthFiles.remove(utteranceId)
+                return@runCatching false
+            }
+            val res = engine.synthesizeToFile(clean, null, outputFile, utteranceId)
             if (res == TextToSpeech.SUCCESS) {
                 true
             } else {
