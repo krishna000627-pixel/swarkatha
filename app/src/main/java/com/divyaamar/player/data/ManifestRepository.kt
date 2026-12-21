@@ -147,7 +147,7 @@ class ManifestRepository(private val context: Context) {
                 ZipInputStream(stream).use { zis ->
                     var entry = zis.nextEntry
                     while (entry != null) {
-                        val path = entry.name.replace('\', '/')
+                        val path = entry.name.replace('\\', '/')
                         val lowerPath = path.lowercase()
                         val baseName = sanitizeFileName(path.substringAfterLast('/'))
                         val lowerBase = baseName.lowercase()
@@ -270,8 +270,8 @@ class ManifestRepository(private val context: Context) {
     }
 
     companion object {
-        private val CHAPTER_NUM_REGEX = Regex("ch_(\d+)", RegexOption.IGNORE_CASE)
-        private val SPEAKER_PREFIX_REGEX = Regex("^([NMF])\s*:\s*(.+)$")
+        private val CHAPTER_NUM_REGEX = Regex("ch_(\\d+)", RegexOption.IGNORE_CASE)
+        private val SPEAKER_PREFIX_REGEX = Regex("^([NMF])\\s*:\\s*(.+)$")
         private val SFX_HINTS = listOf("sfx", "clash", "thunder", "slam", "whoosh", "bell", "chime", "impact")
 
         fun parseChapterJson(fileName: String, rawJson: String, albumId: String): Chapter? {
@@ -299,8 +299,7 @@ class ManifestRepository(private val context: Context) {
                 }
 
                 val script = seg.optString("script", "")
-                val rawLines = script.split('
-').map { it.trim() }.filter { it.isNotEmpty() }
+                val rawLines = script.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
                 var firstInSeg = true
 
                 for (rawLine in rawLines) {
