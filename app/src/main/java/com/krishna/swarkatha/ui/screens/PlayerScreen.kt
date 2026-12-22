@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -115,7 +117,8 @@ fun PlayerScreen(
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(95.dp)
+                    .blur(95.dp),
+                maxDimPx = 160
             )
             Box(
                 modifier = Modifier
@@ -195,7 +198,7 @@ fun PlayerScreen(
                 }
                 IconButton(onClick = onOpenGlossary) {
                     Icon(
-                        Icons.Rounded.MenuBook,
+                        Icons.AutoMirrored.Rounded.MenuBook,
                         contentDescription = "Glossary",
                         tint = Color.White,
                         modifier = Modifier.size(21.dp)
@@ -632,7 +635,7 @@ fun PlayerScreen(
                         onClick = onOpenBookmarks
                     )
                     GlassActionIcon(
-                        icon = Icons.Rounded.QueueMusic,
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
                         label = "Queue",
                         active = false,
                         onClick = { showQueueSheet = true }

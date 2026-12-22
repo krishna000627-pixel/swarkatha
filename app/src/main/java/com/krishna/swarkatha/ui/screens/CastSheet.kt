@@ -13,6 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,8 +59,11 @@ fun CastSheet(
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onOpenTools: () -> Unit,
-    onClearCache: () -> Unit
+    onClearCache: () -> Unit,
+    onClearCrashLog: () -> Unit = {},
+    onCopyToast: (String) -> Unit = {}
 ) {
+    val clipboard = LocalClipboardManager.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var bgmGroupInput by remember { mutableStateOf("calm") }
 
@@ -289,7 +296,7 @@ fun CastSheet(
                                                 AssistChip(
                                                     onClick = { onPreviewSfxCue(cue) },
                                                     label = { Text(cue, fontSize = 11.sp) },
-                                                    leadingIcon = { Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(14.dp), tint = AccentAmber) }
+                                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(14.dp), tint = AccentAmber) }
                                                 )
                                             }
                                         }
@@ -375,13 +382,52 @@ fun CastSheet(
                                 }
                             }
 
+                            // Crash Log Viewer (if an uncaught exception was captured)
+                            val crashLog = state.lastCrashLog
+                            if (!crashLog.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = CardSurface,
+                                    border = BorderStroke(0.75.dp, MoodBattle.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Icon(Icons.Rounded.BugReport, contentDescription = null, tint = MoodBattle, modifier = Modifier.size(18.dp))
+                                            Text("Last Crash Log", style = MaterialTheme.typography.titleMedium, color = MoodBattle)
+                                        }
+                                        Text(
+                                            crashLog.lines().take(6).joinToString("\n"),
+                                            color = TextSecondary,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 14.sp
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    clipboard.setText(AnnotatedString(crashLog))
+                                                    onCopyToast("Copied crash log")
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(10.dp)
+                                            ) { Text("Copy Log", fontSize = 12.sp) }
+                                            OutlinedButton(
+                                                onClick = onClearCrashLog,
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(10.dp)
+                                            ) { Text("Clear", color = TextPrimary, fontSize = 12.sp) }
+                                        }
+                                    }
+                                }
+                            }
+
                             Button(
                                 onClick = onOpenTools,
                                 modifier = Modifier.fillMaxWidth().height(46.dp),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = CardElevated, contentColor = AccentAmber)
                             ) {
-                                Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("Open Glossary Viewer & Studio", fontWeight = FontWeight.Bold)
                             }

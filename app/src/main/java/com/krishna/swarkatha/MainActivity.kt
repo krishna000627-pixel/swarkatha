@@ -164,7 +164,6 @@ class MainActivity : ComponentActivity() {
                             onOpenGlossary = {
                                 toolsInitialTab = 0
                                 showToolsSheet = true
-                                vm.scanActiveAlbum()
                             },
                             onOpenCast = { showSettingsSheet = true },
                             onCycleSpeed = { vm.cycleGlobalSpeed() },
@@ -196,7 +195,6 @@ class MainActivity : ComponentActivity() {
                             onOpenTools = {
                                 toolsInitialTab = 0
                                 showToolsSheet = true
-                                vm.scanActiveAlbum()
                             },
                             onOpenBookmarks = { showBookmarksSheet = true },
                             onPreloadNow = { vm.triggerPreload10Chapters() },
@@ -236,7 +234,8 @@ class MainActivity : ComponentActivity() {
                                                 contentDescription = null,
                                                 modifier = Modifier
                                                     .size(44.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clip(RoundedCornerShape(10.dp)),
+                                                maxDimPx = 128
                                             )
                                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -328,7 +327,7 @@ class MainActivity : ComponentActivity() {
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        AlbumCoverImage(summary.album.coverPath, null, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
+                                        AlbumCoverImage(summary.album.coverPath, null, Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)), maxDimPx = 160)
                                         Column {
                                             Text(summary.album.title, color = TextPrimary, fontWeight = FontWeight.SemiBold)
                                             Text(if (summary.hasCover) "Album cover loaded" else "No cover", color = TextMuted, style = MaterialTheme.typography.bodyMedium)
@@ -402,6 +401,7 @@ class MainActivity : ComponentActivity() {
                             onRemoveGlossaryRule = { vm.removeGlossaryRule(it) },
                             onResetGlossaryRules = { vm.resetGlossaryRulesToDefault() },
                             onImportBulkRules = { vm.importBulkGlossaryRules(it) },
+                            onAutoCategorizeGlossary = { vm.autoCategorizeGlossary() },
                             onAddGlossaryEntry = { term, alias, cat, desc, pron ->
                                 vm.addGlossaryEntry(term, alias, cat, desc, pron)
                             },
@@ -411,7 +411,7 @@ class MainActivity : ComponentActivity() {
                             onImportGlossaryFileClick = {
                                 importGlossaryLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                             },
-                            onFindTermMatches = { q, a -> vm.findTermMatches(q, a) },
+                            onFindTermMatchesAsync = { q, a, cb -> vm.findTermMatchesAsync(q, a, cb) },
                             onJumpToMatch = { chId, lineIdx ->
                                 vm.jumpToMatch(chId, lineIdx, startPlaying = false)
                                 showPlayer = true
@@ -457,9 +457,10 @@ class MainActivity : ComponentActivity() {
                                 showSettingsSheet = false
                                 toolsInitialTab = 0
                                 showToolsSheet = true
-                                vm.scanActiveAlbum()
                             },
-                            onClearCache = { vm.clearPreloadBufferManually() }
+                            onClearCache = { vm.clearPreloadBufferManually() },
+                            onClearCrashLog = { vm.clearCrashLog() },
+                            onCopyToast = { vm.showToast(it) }
                         )
                     }
                 }

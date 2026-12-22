@@ -46,6 +46,31 @@ class ManifestRepository(private val context: Context) {
         val file = File(dir, "glossary.json")
         runCatching {
             file.writeText(ManifestTools.serializeGlossaryEntries(entries), Charsets.UTF_8)
+            cacheGlossaryCount(dir, entries.size)
+        }
+    }
+
+    fun loadAlbumRules(albumId: String): List<GlossaryRule>? {
+        val file = File(File(albumsRoot, albumId), "tts_rules.json")
+        if (!file.exists()) return null
+        return runCatching {
+            ManifestTools.parseRulesJson(file.readText(Charsets.UTF_8))
+        }.getOrNull()
+    }
+
+    fun saveAlbumRules(albumId: String, rules: List<GlossaryRule>) {
+        val dir = File(albumsRoot, albumId).apply { mkdirs() }
+        runCatching {
+            File(dir, "tts_rules.json").writeText(ManifestTools.serializeRules(rules), Charsets.UTF_8)
+        }
+    }
+
+    private fun cacheGlossaryCount(dir: File, count: Int) {
+        runCatching {
+            val metaFile = File(dir, "album.json")
+            val obj = if (metaFile.exists()) JSONObject(metaFile.readText(Charsets.UTF_8)) else JSONObject()
+            obj.put("glossaryCount", count)
+            metaFile.writeText(obj.toString(2), Charsets.UTF_8)
         }
     }
 
@@ -220,6 +245,13 @@ class ManifestRepository(private val context: Context) {
                                     val incomingRaw = zis.readBytes().toString(Charsets.UTF_8)
                                     glossary += mergeGlossaryJson(rootDir, incomingRaw)
                                 }
+                                lowerBase == "tts_rules.json" || lowerBase == "rules.json" -> {
+                                    val incomingRaw = zis.readBytes().toString(Charsets.UTF_8)
+                                    val parsed = ManifestTools.parseRulesJson(incomingRaw)
+                                    if (parsed.isNotEmpty()) {
+                                        File(rootDir, "tts_rules.json").writeText(ManifestTools.serializeRules(parsed), Charsets.UTF_8)
+                                    }
+                                }
                                 lowerBase.endsWith(".json") -> {
                                     val raw = zis.readBytes().toString(Charsets.UTF_8)
                                     if (parseChapterJson(baseName, raw, rootDir.name) != null) {
@@ -293,7 +325,9 @@ class ManifestRepository(private val context: Context) {
                 addedOrUpdated++
             }
         }
-        file.writeText(ManifestTools.serializeGlossaryEntries(merged.values.toList()), Charsets.UTF_8)
+        val mergedList = merged.values.toList()
+        file.writeText(ManifestTools.serializeGlossaryEntries(mergedList), Charsets.UTF_8)
+        cacheGlossaryCount(rootDir, mergedList.size)
         return addedOrUpdated
     }
 
@@ -381,9 +415,16 @@ class ManifestRepository(private val context: Context) {
         val chCount = chDir.listFiles()?.count { it.isFile && it.extension.equals("json", true) } ?: 0
 
         val glossaryFile = File(dir, "glossary.json")
-        val glossaryCount = if (glossaryFile.exists()) {
-            runCatching { ManifestTools.parseGlossaryEntriesJson(glossaryFile.readText(Charsets.UTF_8)).size }.getOrDefault(0)
-        } else 0
+        val cachedCount = if (metaObj?.has("glossaryCount") == true) metaObj.optInt("glossaryCount", -1) else -1
+        val glossaryCount = when {
+            cachedCount >= 0 && glossaryFile.exists() -> cachedCount
+            glossaryFile.exists() -> {
+                val parsed = runCatching { ManifestTools.parseGlossaryEntriesJson(glossaryFile.readText(Charsets.UTF_8)).size }.getOrDefault(0)
+                cacheGlossaryCount(dir, parsed)
+                parsed
+            }
+            else -> 0
+        }
 
         return AlbumPack(
             id = dir.name,

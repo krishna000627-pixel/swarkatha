@@ -28,22 +28,52 @@ object ManifestTools {
         return out
     }
 
+    fun countOccurrences(haystack: String, needle: String): Int {
+        if (needle.isEmpty() || haystack.length < needle.length) return 0
+        var count = 0
+        var index = 0
+        while (true) {
+            val found = haystack.indexOf(needle, index)
+            if (found < 0) break
+            count++
+            index = found + needle.length
+        }
+        return count
+    }
+
     fun computeRuleHits(chapters: List<Chapter>, rules: List<GlossaryRule>): Map<String, Int> {
         if (chapters.isEmpty() || rules.isEmpty()) return emptyMap()
-        val hits = linkedMapOf<String, Int>()
-        for (r in rules) {
-            if (r.find.isBlank()) continue
-            var count = 0
-            for (ch in chapters) {
-                for (line in ch.lines) {
-                    if (line.text.contains(r.find)) {
-                        count += line.text.split(r.find).size - 1
+        val activeRules = rules.filter { it.find.isNotBlank() }
+        if (activeRules.isEmpty()) return emptyMap()
+        val hits = LinkedHashMap<String, Int>(activeRules.size)
+        for (r in activeRules) hits[r.find] = 0
+        // Single pass over chapters/lines to avoid re-iterating 700+ chapters per rule
+        for (ch in chapters) {
+            for (line in ch.lines) {
+                val txt = line.text
+                for (r in activeRules) {
+                    val f = r.find
+                    if (txt.contains(f)) {
+                        hits[f] = (hits[f] ?: 0) + countOccurrences(txt, f)
                     }
                 }
             }
-            hits[r.find] = count
         }
         return hits
+    }
+
+    fun autoCategorize(entry: GlossaryEntry): GlossaryCategory {
+        if (entry.category != GlossaryCategory.OTHER && entry.category != GlossaryCategory.TERM) {
+            return entry.category
+        }
+        val blob = "${entry.term} ${entry.alias} ${entry.description}".lowercase()
+        return when {
+            listOf("academy", "sect", "city", "empire", "realm", "planet", "palace", "hall", "mountain", "valley", "forest", "world", "temple", "clan", "अकादमी", "संप्रदाय", "नगर", "शहर", "सभागार", "महल", "घाटी", "पर्वत", "लोक").any { blob.contains(it) } -> GlossaryCategory.PLACE
+            listOf("stage", "level", "rank", "cultivat", "realm", "technique", "skill", "martial", "art", "breakthrough", "immortal", "dao", "qi", "soul", "fist", "sword art", "स्तर", "अवस्था", "कौशल", "तकनीक", "सिद्धि", "साधना", "तपस्या", "अमर", "ऊर्जा", "शक्ति").any { blob.contains(it) } -> GlossaryCategory.CULTIVATION
+            listOf("sword", "pill", "elixir", "ring", "treasure", "artifact", "weapon", "armor", "stone", "pearl", "talisman", "scroll", "blade", "spear", "तलवार", "गोली", "अंगूठी", "खजाना", "हथियार", "कवच", "रत्न", "ताबीज़", "ग्रंथ").any { blob.contains(it) } -> GlossaryCategory.ITEM
+            listOf("protagonist", "hero", "villain", "principal", "dean", "master", "elder", "teacher", "student", "disciple", "emperor", "princess", "prince", "brother", "sister", "father", "mother", "wife", "husband", "friend", "leader", "king", "queen", "girl", "boy", "man", "woman", "प्रधानाचार्य", "गुरु", "शिष्य", "छात्र", "सम्राट", "राजा", "रानी", "राजकुमारी", "दोस्त", "भाई", "बहन").any { blob.contains(it) } -> GlossaryCategory.CHARACTER
+            else -> entry.category
+        }
     }
 
     fun findMatchesInChapters(
@@ -82,7 +112,8 @@ object ManifestTools {
         // Try JSON array first: [{term, alias, category, description, pronunciation}]
         runCatching {
             val arr = JSONArray(trimmed)
-            val list = mutableListOf<GlossaryEntry>()
+            val list = ArrayList<GlossaryEntry>(arr.length())
+            val usedIds = HashSet<String>(arr.length())
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val term = obj.optString("term")
@@ -107,7 +138,11 @@ object ManifestTools {
                 val pron = obj.optString("pronunciation")
                     .ifBlank { obj.optString("tts") }
                     .trim()
-                val id = obj.optString("id").ifBlank { "g_${term.hashCode()}_$i" }
+                var id = obj.optString("id").ifBlank { "g_${term.hashCode()}_$i" }
+                if (!usedIds.add(id)) {
+                    id = "g_${term.hashCode()}_${i}_${usedIds.size}"
+                    usedIds.add(id)
+                }
                 list.add(GlossaryEntry(id, term, alias, category, desc, pron))
             }
             return list
@@ -125,16 +160,22 @@ object ManifestTools {
             }
             val mapObj = obj.optJSONObject("glossary") ?: obj
             val list = mutableListOf<GlossaryEntry>()
+            val usedIds = HashSet<String>()
             val keys = mapObj.keys()
             var idx = 0
             while (keys.hasNext()) {
                 val k = keys.next().trim()
                 if (k.isEmpty()) continue
                 val v = mapObj.opt(k)
+                var id = "g_${k.hashCode()}_${idx++}"
+                if (!usedIds.add(id)) {
+                    id = "g_${k.hashCode()}_${idx}_${usedIds.size}"
+                    usedIds.add(id)
+                }
                 when (v) {
                     is String -> list.add(
                         GlossaryEntry(
-                            id = "g_${k.hashCode()}_${idx++}",
+                            id = id,
                             term = k,
                             alias = v.trim(),
                             category = GlossaryCategory.TERM,
@@ -146,7 +187,7 @@ object ManifestTools {
                         val desc = v.optString("description").ifBlank { v.optString("meaning") }.ifBlank { v.optString("note") }.trim()
                         val cat = GlossaryCategory.fromRaw(v.optString("category").ifBlank { v.optString("type") })
                         val pron = v.optString("pronunciation").ifBlank { v.optString("tts") }.trim()
-                        list.add(GlossaryEntry("g_${k.hashCode()}_${idx++}", k, alias, cat, desc, pron))
+                        list.add(GlossaryEntry(id, k, alias, cat, desc, pron))
                     }
                 }
             }
@@ -168,6 +209,20 @@ object ManifestTools {
                     .put("description", e.description)
                     .put("pronunciation", e.pronunciation)
             )
+        }
+        return arr.toString(2)
+    }
+
+    fun parseRulesJson(rawJson: String): List<GlossaryRule> {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return parseBulkRules(trimmed)
+    }
+
+    fun serializeRules(rules: List<GlossaryRule>): String {
+        val arr = JSONArray()
+        rules.forEach { r ->
+            arr.put(JSONObject().put("find", r.find).put("replace", r.replace))
         }
         return arr.toString(2)
     }

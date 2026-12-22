@@ -98,6 +98,12 @@ enum class ChapterSortOrder(val label: String) {
     UNFINISHED_FIRST("Unfinished")
 }
 
+enum class GlossarySortOrder(val label: String) {
+    AZ("A → Z"),
+    CATEGORY("Category"),
+    RECENT("Added Order")
+}
+
 data class AuditReport(
     val chaptersScanned: Int = 0,
     val emptySegments: Int = 0,
@@ -131,10 +137,10 @@ data class Chapter(
     val title: String,
     val dominantBgm: String,
     val lines: List<DialogueLine>,
-    val albumId: String = ""
+    val albumId: String = "",
+    val totalChars: Int = lines.sumOf { it.text.length }
 ) {
     val lineCount: Int get() = lines.size
-    val totalChars: Int get() = lines.sumOf { it.text.length }
 }
 
 data class AlbumPack(
@@ -211,6 +217,7 @@ data class PlayerUiState(
     val glossaryRuleHits: Map<String, Int> = emptyMap(),
     val bookmarks: List<BookmarkItem> = emptyList(),
     val auditReport: AuditReport? = null,
+    val lastCrashLog: String? = null,
     val lastImportSummary: ImportSummary? = null,
     val toastMessage: String? = null,
     val infoMessage: String? = null,
