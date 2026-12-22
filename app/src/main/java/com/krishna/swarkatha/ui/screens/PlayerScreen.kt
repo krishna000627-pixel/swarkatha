@@ -1,5 +1,6 @@
 package com.krishna.swarkatha.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -7,8 +8,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,6 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -37,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.krishna.swarkatha.data.Chapter
+import com.krishna.swarkatha.data.GlossaryEntry
 import com.krishna.swarkatha.data.PlayerUiState
 import com.krishna.swarkatha.data.SpeakerRole
 import com.krishna.swarkatha.ui.components.AlbumCoverImage
@@ -44,6 +49,8 @@ import com.krishna.swarkatha.ui.components.PlayingBars
 import com.krishna.swarkatha.ui.components.formatDurationEstimate
 import com.krishna.swarkatha.ui.components.formatSpeedLabel
 import com.krishna.swarkatha.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,8 +66,10 @@ fun PlayerScreen(
     onToggleBookmark: (Int) -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenGlossary: () -> Unit,
-    onOpenCast: () -> Unit,
+    onOpenSettings: () -> Unit,
     onCycleSpeed: () -> Unit,
+    onResetSpeed: () -> Unit,
+    onToggleRepeatLine: () -> Unit,
     onCycleSleepTimer: () -> Unit,
     onAdjustScriptFont: (Float) -> Unit,
     onPreloadNow: () -> Unit,
@@ -69,14 +78,18 @@ fun PlayerScreen(
 ) {
     BackHandler { onBackToLibrary() }
 
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val chapter = state.currentChapter
     val album = state.selectedAlbum
     var showLyricsMode by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showJumpDialog by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var scriptSearch by remember { mutableStateOf("") }
     var scriptSearchVisible by remember { mutableStateOf(false) }
+    var lookupLineText by remember { mutableStateOf<String?>(null) }
+    var lookupMatches by remember { mutableStateOf<List<GlossaryEntry>>(emptyList()) }
     val scriptListState = rememberLazyListState()
 
     val bookmarkedLineSet = remember(state.bookmarks, chapter?.id) {
@@ -96,6 +109,26 @@ fun PlayerScreen(
         if (q.isEmpty()) lines else lines.filter { it.text.contains(q, ignoreCase = true) }
     }
 
+    // Async glossary lookup for the active line when Script mode & lookup enabled
+    val currentLineText = state.currentLine?.text.orEmpty()
+    val currentLineMatches by produceState(
+        initialValue = emptyList<GlossaryEntry>(),
+        key1 = currentLineText,
+        key2 = state.glossaryEntries,
+        key3 = state.scriptTapLookupEnabled && !state.hideGlossaryForAlbum
+    ) {
+        if (!state.scriptTapLookupEnabled || state.hideGlossaryForAlbum || currentLineText.isBlank() || state.glossaryEntries.isEmpty()) {
+            value = emptyList()
+        } else {
+            value = withContext(Dispatchers.Default) {
+                state.glossaryEntries.filter { e ->
+                    (e.term.length >= 2 && currentLineText.contains(e.term, ignoreCase = true)) ||
+                        (e.alias.length >= 3 && currentLineText.contains(e.alias, ignoreCase = true))
+                }.take(8)
+            }
+        }
+    }
+
     LaunchedEffect(chapter?.id, state.currentLineIndex, showLyricsMode, scriptSearch) {
         if (showLyricsMode && scriptSearch.isBlank() && chapter != null && state.currentLineIndex in chapter.lines.indices) {
             scriptListState.animateScrollToItem((state.currentLineIndex - 2).coerceAtLeast(0))
@@ -104,6 +137,17 @@ fun PlayerScreen(
 
     val curChIdx = state.chapters.indexOfFirst { it.id == chapter?.id }
     val upNextChapters = if (curChIdx >= 0) state.chapters.drop(curChIdx + 1).take(25) else emptyList()
+
+    fun shareCurrentQuote() {
+        val line = state.currentLine ?: return
+        val header = "${album?.title ?: "SwarKatha"} — Ep ${chapter?.number ?: 0} • Line ${line.index + 1}"
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, header)
+            putExtra(Intent.EXTRA_TEXT, "\"${line.text}\"\n— $header")
+        }
+        context.startActivity(Intent.createChooser(share, "Share Quote"))
+    }
 
     Box(
         modifier = Modifier
@@ -152,7 +196,7 @@ fun PlayerScreen(
                 .padding(horizontal = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar
+            // Minimal clean Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -196,21 +240,44 @@ fun PlayerScreen(
                         modifier = Modifier.size(22.dp)
                     )
                 }
-                IconButton(onClick = onOpenGlossary) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.MenuBook,
-                        contentDescription = "Glossary",
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                IconButton(onClick = onOpenCast) {
-                    Icon(
-                        Icons.Rounded.Tune,
-                        contentDescription = "Settings",
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp)
-                    )
+                Box {
+                    IconButton(onClick = { showOverflowMenu = true }) {
+                        Icon(
+                            Icons.Rounded.MoreVert,
+                            contentDescription = "More",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                        modifier = Modifier.background(CardElevated)
+                    ) {
+                        if (!state.hideGlossaryForAlbum) {
+                            DropdownMenuItem(
+                                text = { Text("Glossary", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                                onClick = { showOverflowMenu = false; onOpenGlossary() }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Bookmarks", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.Bookmarks, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                            onClick = { showOverflowMenu = false; onOpenBookmarks() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Share Quote", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                            onClick = { showOverflowMenu = false; shareCurrentQuote() }
+                        )
+                        HorizontalDivider(color = GlassStroke)
+                        DropdownMenuItem(
+                            text = { Text("Settings", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                            onClick = { showOverflowMenu = false; onOpenSettings() }
+                        )
+                    }
                 }
             }
 
@@ -258,7 +325,7 @@ fun PlayerScreen(
                         ) {
                             Surface(
                                 modifier = Modifier
-                                    .fillMaxWidth(0.88f)
+                                    .fillMaxWidth(0.86f)
                                     .aspectRatio(1f),
                                 shape = RoundedCornerShape(24.dp),
                                 shadowElevation = 28.dp,
@@ -271,7 +338,6 @@ fun PlayerScreen(
                                 )
                             }
 
-                            // Active speaker + live line preview
                             val line = state.currentLine
                             if (line != null) {
                                 val roleColor = when (line.role) {
@@ -316,7 +382,7 @@ fun PlayerScreen(
                     }
                 } else if (chapter != null) {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Script Toolbar (Search | Font size | Copy)
+                        // Script Toolbar
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -340,6 +406,26 @@ fun PlayerScreen(
                                 ) {
                                     Icon(Icons.Rounded.Search, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(15.dp))
                                     Text("Find", color = TextPrimary, fontSize = 11.sp)
+                                }
+                            }
+                            if (currentLineMatches.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = AccentOrange.copy(alpha = 0.24f),
+                                    border = BorderStroke(0.5.dp, AccentAmber.copy(alpha = 0.6f)),
+                                    modifier = Modifier.clickable {
+                                        lookupLineText = currentLineText
+                                        lookupMatches = currentLineMatches
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(14.dp))
+                                        Text("${currentLineMatches.size} term${if (currentLineMatches.size == 1) "" else "s"}", color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                             Spacer(Modifier.weight(1f))
@@ -507,9 +593,7 @@ fun PlayerScreen(
                             if (state.isPreloadingActive || state.preloadedChaptersCount > 0) {
                                 append(" • ${state.preloadedChaptersCount}/10 ch ready")
                             }
-                            if (state.applyGlossaryLive && state.glossaryRules.isNotEmpty()) {
-                                append(" • Live Glossary")
-                            }
+                            if (state.repeatLineEnabled) append(" • Repeat Line")
                         },
                         color = Color(0xAAFFFFFF),
                         fontSize = 12.sp,
@@ -521,7 +605,7 @@ fun PlayerScreen(
                 MoodPill(state.activeBgm)
             }
 
-            // Hairline scrubber (tap line numbers to open Jump dialog!)
+            // Hairline scrubber (tap line numbers to open Jump dialog)
             val total = chapter?.lineCount ?: 0
             val cur = state.currentLineIndex
             if (total > 0) {
@@ -550,7 +634,7 @@ fun PlayerScreen(
 
             Spacer(Modifier.height(4.dp))
 
-            // Primary Transport Controls (clear accurate icons!)
+            // Primary Transport Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -589,7 +673,7 @@ fun PlayerScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Bottom Glass Utility Bar (Script | Speed | Timer | Saved | Queue)
+            // Compact Bottom Glass Utility Bar (Script | Speed | Timer | Repeat | Queue)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -615,7 +699,8 @@ fun PlayerScreen(
                         icon = Icons.Rounded.Speed,
                         label = formatSpeedLabel(state.globalSpeed),
                         active = state.globalSpeed != 1.0f,
-                        onClick = onCycleSpeed
+                        onClick = onCycleSpeed,
+                        onLongClick = onResetSpeed
                     )
                     val timerLabel = when {
                         state.sleepTimerEndOfChapter -> "End Ch"
@@ -629,10 +714,10 @@ fun PlayerScreen(
                         onClick = onCycleSleepTimer
                     )
                     GlassActionIcon(
-                        icon = Icons.Rounded.Bookmarks,
-                        label = if (bookmarkedLineSet.isNotEmpty()) "${bookmarkedLineSet.size} saved" else "Saved",
-                        active = bookmarkedLineSet.isNotEmpty(),
-                        onClick = onOpenBookmarks
+                        icon = Icons.Rounded.RepeatOne,
+                        label = "Repeat",
+                        active = state.repeatLineEnabled,
+                        onClick = onToggleRepeatLine
                     )
                     GlassActionIcon(
                         icon = Icons.AutoMirrored.Rounded.QueueMusic,
@@ -643,6 +728,59 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+
+    // In-player Glossary Lookup Dialog
+    lookupLineText?.let {
+        val revealed = remember(state.spoilerSafeGlossary, lookupMatches) { mutableStateMapOf<String, Boolean>() }
+        AlertDialog(
+            onDismissRequest = { lookupLineText = null },
+            containerColor = DeepSurface,
+            title = { Text("Terms in Current Line", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(lookupMatches, key = { e -> e.id }) { entry ->
+                        val catColor = glossaryCategoryColor(entry.category)
+                        val isRevealed = !state.spoilerSafeGlossary || revealed[entry.id] == true
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = CardSurface,
+                            border = BorderStroke(0.5.dp, catColor.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(entry.term, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    Text(entry.category.label.uppercase(), color = catColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                }
+                                if (entry.alias.isNotBlank()) {
+                                    Text(entry.alias, color = AccentAmber, fontSize = 11.5.sp)
+                                }
+                                if (entry.description.isNotBlank()) {
+                                    if (isRevealed) {
+                                        Text(entry.description, color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
+                                    } else {
+                                        Text(
+                                            "Tap to reveal lore",
+                                            color = AccentAmber,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.clickable { revealed[entry.id] = true }.padding(vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { lookupLineText = null }) { Text("Close", color = Color.White) }
+            }
+        )
     }
 
     // Jump to Line dialog
@@ -746,18 +884,23 @@ fun PlayerScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GlassActionIcon(
     icon: ImageVector,
     label: String,
     active: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .clickable { onClick() }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Icon(

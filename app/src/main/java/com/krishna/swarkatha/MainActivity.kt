@@ -4,11 +4,16 @@ import android.Manifest
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,14 +36,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.krishna.swarkatha.data.SpeakerRole
 import com.krishna.swarkatha.ui.components.AlbumCoverImage
 import com.krishna.swarkatha.ui.components.PlayingBars
-import com.krishna.swarkatha.ui.screens.BookmarksSheet
-import com.krishna.swarkatha.ui.screens.CastSheet
-import com.krishna.swarkatha.ui.screens.LibraryScreen
-import com.krishna.swarkatha.ui.screens.PlayerScreen
-import com.krishna.swarkatha.ui.screens.ToolsSheet
+import com.krishna.swarkatha.ui.screens.*
 import com.krishna.swarkatha.ui.theme.*
+
+sealed interface AppRoute {
+    data object Home : AppRoute
+    data object Novel : AppRoute
+    data object Player : AppRoute
+    data class Glossary(val initialTab: Int = 0) : AppRoute
+    data object Bookmarks : AppRoute
+    data object NovelDetails : AppRoute
+    data object Settings : AppRoute
+    data object SettingsVoices : AppRoute
+    data object SettingsAudio : AppRoute
+    data object SettingsPlayback : AppRoute
+    data object SettingsSystem : AppRoute
+    data object SettingsCrashLog : AppRoute
+}
 
 class MainActivity : ComponentActivity() {
     private val vm: PlayerViewModel by viewModels()
@@ -67,11 +84,25 @@ class MainActivity : ComponentActivity() {
                 val state by vm.state.collectAsState()
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                var showPlayer by remember { mutableStateOf(false) }
-                var showSettingsSheet by remember { mutableStateOf(false) }
-                var showToolsSheet by remember { mutableStateOf(false) }
-                var toolsInitialTab by remember { mutableIntStateOf(0) }
-                var showBookmarksSheet by remember { mutableStateOf(false) }
+                val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Home) }
+                val currentRoute = backStack.lastOrNull() ?: AppRoute.Home
+
+                fun navigate(route: AppRoute) {
+                    if (backStack.lastOrNull() != route) {
+                        backStack.add(route)
+                    }
+                }
+
+                fun pop() {
+                    if (backStack.size > 1) {
+                        backStack.removeAt(backStack.lastIndex)
+                    }
+                }
+
+                BackHandler(enabled = backStack.size > 1) {
+                    pop()
+                }
+
                 var pendingBgmGroup by remember { mutableStateOf("calm") }
 
                 LaunchedEffect(state.toastMessage) {
@@ -143,92 +174,260 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) vm.restoreBackup(uri)
                 }
 
+                val showMiniPlayer = (currentRoute is AppRoute.Home || currentRoute is AppRoute.Novel) && state.currentChapter != null
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(ObsidianBg)
                         .safeDrawingPadding()
                 ) {
-                    if (showPlayer && state.currentChapter != null) {
-                        PlayerScreen(
-                            state = state,
-                            onTogglePlay = { vm.togglePlayPause() },
-                            onPrevLine = { vm.prevLine() },
-                            onNextLine = { vm.nextLine() },
-                            onPrevChapter = { vm.prevChapter() },
-                            onNextChapter = { vm.nextChapter() },
-                            onSelectChapter = { vm.selectChapter(it.id, startPlaying = true) },
-                            onSeekLine = { vm.seekToLine(it) },
-                            onToggleBookmark = { vm.toggleBookmark(it) },
-                            onOpenBookmarks = { showBookmarksSheet = true },
-                            onOpenGlossary = {
-                                toolsInitialTab = 0
-                                showToolsSheet = true
-                            },
-                            onOpenCast = { showSettingsSheet = true },
-                            onCycleSpeed = { vm.cycleGlobalSpeed() },
-                            onCycleSleepTimer = { vm.cycleSleepTimer() },
-                            onAdjustScriptFont = { vm.adjustScriptFontSize(it) },
-                            onPreloadNow = { vm.triggerPreload10Chapters() },
-                            onBackToLibrary = { showPlayer = false },
-                            onToast = { vm.showToast(it) }
-                        )
-                    } else {
-                        LibraryScreen(
-                            state = state,
-                            onSearchChange = { vm.updateSearch(it) },
-                            onSelectAlbum = { vm.selectAlbum(it.id) },
-                            onDeleteAlbum = { vm.deleteAlbum(it.id) },
-                            onUpdateAlbumMeta = { t, a, d -> vm.updateAlbumMeta(t, a, d) },
-                            onPickAlbumCover = { coverPickerLauncher.launch("image/*") },
-                            onSelectChapter = { ch ->
-                                vm.selectChapter(ch.id, startPlaying = true)
-                                showPlayer = true
-                            },
-                            onMarkChapterCompleted = { vm.markChapterCompleted(it.id) },
-                            onResetChapterProgress = { vm.resetChapterProgress(it.id) },
-                            onSetSortOrder = { vm.setChapterSortOrder(it) },
-                            onImportNewPack = { importNewPackLauncher.launch(arrayOf("*/*")) },
-                            onAddFilesToAlbum = { addFilesToAlbumLauncher.launch(arrayOf("*/*")) },
-                            onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
-                            onOpenSettings = { showSettingsSheet = true },
-                            onOpenTools = {
-                                toolsInitialTab = 0
-                                showToolsSheet = true
-                            },
-                            onOpenBookmarks = { showBookmarksSheet = true },
-                            onPreloadNow = { vm.triggerPreload10Chapters() },
-                            onResumeClick = { showPlayer = true }
-                        )
+                    AnimatedContent(
+                        targetState = currentRoute,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "app_route"
+                    ) { route ->
+                        when (route) {
+                            AppRoute.Home -> HomeScreen(
+                                state = state,
+                                onImportNewPack = { importNewPackLauncher.launch(arrayOf("*/*")) },
+                                onOpenSettings = { navigate(AppRoute.Settings) },
+                                onOpenNovel = { album ->
+                                    if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
+                                    navigate(AppRoute.Novel)
+                                },
+                                onOpenNovelDetails = { album ->
+                                    if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
+                                    navigate(AppRoute.NovelDetails)
+                                },
+                                onUpdateAlbumZip = { album ->
+                                    if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
+                                    updatePackLauncher.launch(arrayOf("application/zip", "*/*"))
+                                },
+                                onDeleteAlbum = { vm.deleteAlbum(it.id) },
+                                onResumePlayer = {
+                                    if (state.currentChapter != null) navigate(AppRoute.Player)
+                                }
+                            )
 
-                        // Floating frosted-glass Mini-Player
-                        val cur = state.currentChapter
-                        if (cur != null) {
-                            val progress = if (cur.lineCount > 0) {
-                                (state.currentLineIndex.toFloat() / cur.lineCount.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
+                            AppRoute.Novel -> NovelScreen(
+                                state = state,
+                                onBack = { pop() },
+                                onSearchChange = { vm.updateSearch(it) },
+                                onSelectChapter = { ch ->
+                                    vm.selectChapter(ch.id, startPlaying = true)
+                                    navigate(AppRoute.Player)
+                                },
+                                onMarkChapterCompleted = { vm.markChapterCompleted(it.id) },
+                                onResetChapterProgress = { vm.resetChapterProgress(it.id) },
+                                onSetSortOrder = { vm.setChapterSortOrder(it) },
+                                onOpenGlossary = { navigate(AppRoute.Glossary(0)) },
+                                onOpenBookmarks = { navigate(AppRoute.Bookmarks) },
+                                onOpenDetails = { navigate(AppRoute.NovelDetails) },
+                                onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
+                                onResumeClick = {
+                                    if (state.currentChapter != null) navigate(AppRoute.Player)
+                                }
+                            )
 
-                            Box(
+                            AppRoute.Player -> PlayerScreen(
+                                state = state,
+                                onTogglePlay = { vm.togglePlayPause() },
+                                onPrevLine = { vm.prevLine() },
+                                onNextLine = { vm.nextLine() },
+                                onPrevChapter = { vm.prevChapter() },
+                                onNextChapter = { vm.nextChapter() },
+                                onSelectChapter = { vm.selectChapter(it.id, startPlaying = true) },
+                                onSeekLine = { vm.seekToLine(it) },
+                                onToggleBookmark = { vm.toggleBookmark(it) },
+                                onOpenBookmarks = { navigate(AppRoute.Bookmarks) },
+                                onOpenGlossary = { navigate(AppRoute.Glossary(0)) },
+                                onOpenSettings = { navigate(AppRoute.Settings) },
+                                onCycleSpeed = { vm.cycleGlobalSpeed() },
+                                onResetSpeed = { vm.resetSpeedToOne() },
+                                onToggleRepeatLine = { vm.toggleRepeatLine() },
+                                onCycleSleepTimer = { vm.cycleSleepTimer() },
+                                onAdjustScriptFont = { vm.adjustScriptFontSize(it) },
+                                onPreloadNow = { vm.triggerPreload10Chapters() },
+                                onBackToLibrary = { pop() },
+                                onToast = { vm.showToast(it) }
+                            )
+
+                            is AppRoute.Glossary -> GlossaryScreen(
+                                state = state,
+                                initialTab = route.initialTab,
+                                onBack = { pop() },
+                                onScanAlbum = { vm.scanActiveAlbum() },
+                                onFixAlbum = { vm.fixActiveAlbum() },
+                                onApplyGlossaryLiveChange = { vm.updateApplyGlossaryLive(it) },
+                                onSpoilerSafeChange = { vm.setSpoilerSafeGlossary(it) },
+                                onHideEmptyCategoriesChange = { vm.setHideEmptyGlossaryCategories(it) },
+                                onTogglePinEntry = { vm.togglePinGlossaryEntry(it) },
+                                onAddGlossaryRule = { f, r -> vm.addGlossaryRule(f, r) },
+                                onUpdateGlossaryRule = { old, f, r -> vm.updateGlossaryRule(old, f, r) },
+                                onRemoveGlossaryRule = { vm.removeGlossaryRule(it) },
+                                onResetGlossaryRules = { vm.resetGlossaryRulesToDefault() },
+                                onImportBulkRules = { vm.importBulkGlossaryRules(it) },
+                                onAutoCategorizeGlossary = { vm.autoCategorizeGlossary() },
+                                onAddGlossaryEntry = { term, alias, cat, desc, pron ->
+                                    vm.addGlossaryEntry(term, alias, cat, desc, pron)
+                                },
+                                onUpdateGlossaryEntry = { vm.updateGlossaryEntry(it) },
+                                onRemoveGlossaryEntry = { vm.removeGlossaryEntry(it) },
+                                onImportGlossaryEntriesJson = { vm.importGlossaryEntriesJson(it) },
+                                onImportGlossaryFileClick = {
+                                    importGlossaryLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                onFindTermMatchesAsync = { q, a, cb -> vm.findTermMatchesAsync(q, a, cb) },
+                                onJumpToMatch = { chId, lineIdx ->
+                                    vm.jumpToMatch(chId, lineIdx, startPlaying = false)
+                                    navigate(AppRoute.Player)
+                                },
+                                onAddChaptersClick = {
+                                    addFilesToAlbumLauncher.launch(arrayOf("*/*"))
+                                },
+                                onCopyToast = { vm.showToast(it) }
+                            )
+
+                            AppRoute.Bookmarks -> BookmarksScreen(
+                                state = state,
+                                onBack = { pop() },
+                                onJumpToBookmark = { bm ->
+                                    vm.jumpToBookmark(bm)
+                                    navigate(AppRoute.Player)
+                                },
+                                onRemoveBookmark = { vm.removeBookmark(it) },
+                                onUpdateNote = { id, note -> vm.updateBookmarkNote(id, note) },
+                                onClearNovelBookmarks = { vm.clearBookmarksForAlbum(it) }
+                            )
+
+                            AppRoute.NovelDetails -> NovelDetailsScreen(
+                                state = state,
+                                onBack = { pop() },
+                                onUpdateAlbumMeta = { t, a, d -> vm.updateAlbumMeta(t, a, d) },
+                                onPickCover = { coverPickerLauncher.launch("image/*") },
+                                onHideGlossaryChange = { vm.setHideGlossaryForAlbum(it) },
+                                onCustomVoiceProfileChange = { vm.setUseCustomVoiceProfile(it) },
+                                onMarkRangeCompleted = { fromEp, toEp -> vm.markChapterRangeCompleted(fromEp, toEp) },
+                                onResetAllProgress = { vm.resetAllChapterProgress() },
+                                onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
+                                onAddFilesToAlbum = { addFilesToAlbumLauncher.launch(arrayOf("*/*")) },
+                                onOpenGlossary = { navigate(AppRoute.Glossary(0)) },
+                                onOpenVoices = { navigate(AppRoute.SettingsVoices) },
+                                onDeleteAlbum = {
+                                    state.selectedAlbumId?.let { vm.deleteAlbum(it) }
+                                    backStack.clear()
+                                    backStack.add(AppRoute.Home)
+                                }
+                            )
+
+                            AppRoute.Settings -> SettingsHubScreen(
+                                state = state,
+                                onBack = { pop() },
+                                onOpenVoices = { navigate(AppRoute.SettingsVoices) },
+                                onOpenAudio = { navigate(AppRoute.SettingsAudio) },
+                                onOpenPlayback = { navigate(AppRoute.SettingsPlayback) },
+                                onOpenSystem = { navigate(AppRoute.SettingsSystem) },
+                                onOpenCrashLog = { navigate(AppRoute.SettingsCrashLog) }
+                            )
+
+                            AppRoute.SettingsVoices -> SettingsVoicesScreen(
+                                state = state,
+                                onBack = { pop() },
+                                onCustomVoiceProfileChange = { vm.setUseCustomVoiceProfile(it) },
+                                onApplyPreset = { vm.applyVoicePreset(it) },
+                                onUpdateCast = { role, cfg -> vm.updateCastConfig(role, cfg) },
+                                onResetCastRole = { vm.resetCastRole(it) },
+                                onTestSingleVoice = { vm.testSingleVoice(it) },
+                                onTestThreeVoices = { vm.testThreeVoices() }
+                            )
+
+                            AppRoute.SettingsAudio -> SettingsAudioScreen(
+                                state = state,
+                                onBack = { pop() },
+                                onSetSleepTimerMinutes = { vm.setSleepTimerMinutes(it) },
+                                onBgmEnabledChange = { vm.updateBgmEnabled(it) },
+                                onBgmVolumeChange = { vm.updateBgmVolume(it) },
+                                onSfxEnabledChange = { vm.updateSfxEnabled(it) },
+                                onPreviewBgmGroup = { vm.previewBgmGroup(it) },
+                                onStopBgmPreview = { vm.stopBgmPreview() },
+                                onPreviewSfxCue = { vm.previewSfxCue(it) },
+                                onImportBgmGroup = { grp ->
+                                    pendingBgmGroup = grp
+                                    bgmGroupLauncher.launch(arrayOf("audio/*", "*/*"))
+                                }
+                            )
+
+                            AppRoute.SettingsPlayback -> SettingsPlaybackScreen(
+                                state = state,
+                                onBack = { pop() },
+                                onAudioFocusChange = { vm.setAudioFocusEnabled(it) },
+                                onHeadsetPauseChange = { vm.setHeadsetPauseEnabled(it) },
+                                onApplyGlossaryLiveChange = { vm.updateApplyGlossaryLive(it) },
+                                onAutoNextChapterChange = { vm.updateAutoNextChapter(it) },
+                                onLinePauseMsChange = { vm.updateLinePauseMs(it) },
+                                onToggleRepeatLine = { vm.toggleRepeatLine() },
+                                onSpoilerSafeChange = { vm.setSpoilerSafeGlossary(it) },
+                                onHideEmptyCategoriesChange = { vm.setHideEmptyGlossaryCategories(it) },
+                                onScriptTapLookupChange = { vm.setScriptTapLookupEnabled(it) }
+                            )
+
+                            AppRoute.SettingsSystem -> SettingsSystemScreen(
+                                state = state,
+                                onBack = { pop() },
+                                onOpenBatterySettings = { vm.openBatteryOptimizationSettings(context) },
+                                onWakeLockEnabledChange = { vm.setWakeLockEnabled(it) },
+                                onPreloadEnabledChange = { vm.setPreloadEnabled(it) },
+                                onTriggerPreload10 = { vm.triggerPreload10Chapters() },
+                                onClearCache = { vm.clearPreloadBufferManually() },
+                                onExportBackup = { exportBackupLauncher.launch("SwarKatha_Backup.zip") },
+                                onRestoreBackup = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) },
+                                onOpenGlossaryAlways = { navigate(AppRoute.Glossary(0)) }
+                            )
+
+                            AppRoute.SettingsCrashLog -> SettingsCrashLogScreen(
+                                crashLog = state.lastCrashLog,
+                                onBack = { pop() },
+                                onClearCrashLog = { vm.clearCrashLog() },
+                                onCopyToast = { vm.showToast(it) }
+                            )
+                        }
+                    }
+
+                    // Floating frosted-glass Mini-Player (Home & Novel pages only)
+                    if (showMiniPlayer) {
+                        val cur = state.currentChapter!!
+                        val progress = if (cur.lineCount > 0) {
+                            (state.currentLineIndex.toFloat() / cur.lineCount.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        val roleColor = when (state.currentLine?.role) {
+                            SpeakerRole.M -> MaleColor
+                            SpeakerRole.F -> FemaleColor
+                            else -> NarratorColor
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Surface(
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    .clickable { navigate(AppRoute.Player) },
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color(0xF014141A),
+                                border = BorderStroke(0.75.dp, GlassStroke),
+                                shadowElevation = 16.dp
                             ) {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { showPlayer = true },
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = Color(0xF014141A),
-                                    border = BorderStroke(0.75.dp, GlassStroke),
-                                    shadowElevation = 16.dp
-                                ) {
-                                    Column {
-                                        Row(
-                                            modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
+                                Column {
+                                    Row(
+                                        modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box {
                                             AlbumCoverImage(
                                                 coverPath = state.selectedAlbum?.coverPath,
                                                 contentDescription = null,
@@ -237,60 +436,72 @@ class MainActivity : ComponentActivity() {
                                                     .clip(RoundedCornerShape(10.dp)),
                                                 maxDimPx = 128
                                             )
-                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    if (state.isPlaying) {
-                                                        PlayingBars(color = AccentAmber, maxHeight = 11.dp, barWidth = 2.dp, isPlaying = true)
-                                                    }
-                                                    Text(
-                                                        text = if (cur.title.startsWith("अध्याय") || cur.title.startsWith("Ep ")) cur.title else "Ep ${cur.number}: ${cur.title}",
-                                                        color = TextPrimary,
-                                                        fontSize = 13.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
+                                            // Active speaker role dot
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .align(Alignment.BottomEnd)
+                                                    .offset(x = 2.dp, y = 2.dp)
+                                                    .clip(CircleShape)
+                                                    .background(ObsidianBg)
+                                                    .padding(1.5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(roleColor)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                if (state.isPlaying) {
+                                                    PlayingBars(color = AccentAmber, maxHeight = 11.dp, barWidth = 2.dp, isPlaying = true)
                                                 }
                                                 Text(
-                                                    text = state.currentLine?.text ?: "Line ${state.currentLineIndex + 1}/${cur.lineCount}",
-                                                    color = TextSecondary,
-                                                    fontSize = 11.5.sp,
+                                                    text = if (cur.title.startsWith("अध्याय") || cur.title.startsWith("Ep ")) cur.title else "Ep ${cur.number}: ${cur.title}",
+                                                    color = TextPrimary,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            IconButton(onClick = { vm.prevLine() }, modifier = Modifier.size(30.dp)) {
-                                                Icon(Icons.Rounded.ChevronLeft, contentDescription = "Prev Line", tint = TextSecondary, modifier = Modifier.size(22.dp))
-                                            }
-                                            Surface(
-                                                modifier = Modifier
-                                                    .size(36.dp)
-                                                    .clickable { vm.togglePlayPause() },
-                                                shape = CircleShape,
-                                                color = Color.White
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                        contentDescription = "Play/Pause",
-                                                        tint = Color.Black,
-                                                        modifier = Modifier.size(21.dp)
-                                                    )
-                                                }
-                                            }
-                                            IconButton(onClick = { vm.nextLine() }, modifier = Modifier.size(30.dp)) {
-                                                Icon(Icons.Rounded.ChevronRight, contentDescription = "Next Line", tint = TextSecondary, modifier = Modifier.size(22.dp))
+                                            Text(
+                                                text = state.currentLine?.text ?: "Line ${state.currentLineIndex + 1}/${cur.lineCount}",
+                                                color = TextSecondary,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(onClick = { vm.prevLine() }, modifier = Modifier.size(30.dp)) {
+                                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Prev Line", tint = TextSecondary, modifier = Modifier.size(22.dp))
+                                        }
+                                        Surface(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clickable { vm.togglePlayPause() },
+                                            shape = CircleShape,
+                                            color = Color.White
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Play/Pause",
+                                                    tint = Color.Black,
+                                                    modifier = Modifier.size(21.dp)
+                                                )
                                             }
                                         }
-                                        LinearProgressIndicator(
-                                            progress = { progress },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(2.dp),
-                                            color = AccentAmber,
-                                            trackColor = Color(0x22FFFFFF)
-                                        )
+                                        IconButton(onClick = { vm.nextLine() }, modifier = Modifier.size(30.dp)) {
+                                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Next Line", tint = TextSecondary, modifier = Modifier.size(22.dp))
+                                        }
                                     }
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(2.dp),
+                                        color = AccentAmber,
+                                        trackColor = Color(0x22FFFFFF)
+                                    )
                                 }
                             }
                         }
@@ -301,7 +512,7 @@ class MainActivity : ComponentActivity() {
                         hostState = snackbarHostState,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = if (!showPlayer && state.currentChapter != null) 84.dp else 18.dp, start = 16.dp, end = 16.dp)
+                            .padding(bottom = if (showMiniPlayer) 84.dp else 18.dp, start = 16.dp, end = 16.dp)
                     ) { data ->
                         Surface(
                             shape = RoundedCornerShape(50),
@@ -371,96 +582,6 @@ class MainActivity : ComponentActivity() {
                             confirmButton = {
                                 TextButton(onClick = { vm.clearInfoMessage() }) { Text("OK", color = Color.White) }
                             }
-                        )
-                    }
-
-                    if (showBookmarksSheet) {
-                        BookmarksSheet(
-                            state = state,
-                            onDismiss = { showBookmarksSheet = false },
-                            onJumpToBookmark = { bm ->
-                                vm.jumpToBookmark(bm)
-                                showPlayer = true
-                            },
-                            onRemoveBookmark = { vm.removeBookmark(it) },
-                            onUpdateNote = { id, note -> vm.updateBookmarkNote(id, note) },
-                            onClearNovelBookmarks = { vm.clearBookmarksForAlbum(it) }
-                        )
-                    }
-
-                    if (showToolsSheet) {
-                        ToolsSheet(
-                            state = state,
-                            initialTab = toolsInitialTab,
-                            onDismiss = { showToolsSheet = false },
-                            onScanAlbum = { vm.scanActiveAlbum() },
-                            onFixAlbum = { vm.fixActiveAlbum() },
-                            onApplyGlossaryLiveChange = { vm.updateApplyGlossaryLive(it) },
-                            onAddGlossaryRule = { f, r -> vm.addGlossaryRule(f, r) },
-                            onUpdateGlossaryRule = { old, f, r -> vm.updateGlossaryRule(old, f, r) },
-                            onRemoveGlossaryRule = { vm.removeGlossaryRule(it) },
-                            onResetGlossaryRules = { vm.resetGlossaryRulesToDefault() },
-                            onImportBulkRules = { vm.importBulkGlossaryRules(it) },
-                            onAutoCategorizeGlossary = { vm.autoCategorizeGlossary() },
-                            onAddGlossaryEntry = { term, alias, cat, desc, pron ->
-                                vm.addGlossaryEntry(term, alias, cat, desc, pron)
-                            },
-                            onUpdateGlossaryEntry = { vm.updateGlossaryEntry(it) },
-                            onRemoveGlossaryEntry = { vm.removeGlossaryEntry(it) },
-                            onImportGlossaryEntriesJson = { vm.importGlossaryEntriesJson(it) },
-                            onImportGlossaryFileClick = {
-                                importGlossaryLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                            },
-                            onFindTermMatchesAsync = { q, a, cb -> vm.findTermMatchesAsync(q, a, cb) },
-                            onJumpToMatch = { chId, lineIdx ->
-                                vm.jumpToMatch(chId, lineIdx, startPlaying = false)
-                                showPlayer = true
-                            },
-                            onAddChaptersClick = {
-                                showToolsSheet = false
-                                addFilesToAlbumLauncher.launch(arrayOf("*/*"))
-                            },
-                            onCopyToast = { vm.showToast(it) }
-                        )
-                    }
-
-                    if (showSettingsSheet) {
-                        CastSheet(
-                            state = state,
-                            onDismiss = { showSettingsSheet = false },
-                            onApplyPreset = { vm.applyVoicePreset(it) },
-                            onUpdateCast = { role, cfg -> vm.updateCastConfig(role, cfg) },
-                            onResetCastRole = { vm.resetCastRole(it) },
-                            onTestSingleVoice = { vm.testSingleVoice(it) },
-                            onTestThreeVoices = { vm.testThreeVoices() },
-                            onApplyGlossaryLiveChange = { vm.updateApplyGlossaryLive(it) },
-                            onLinePauseMsChange = { vm.updateLinePauseMs(it) },
-                            onAutoNextChapterChange = { vm.updateAutoNextChapter(it) },
-                            onSetSleepTimerMinutes = { vm.setSleepTimerMinutes(it) },
-                            onBgmEnabledChange = { vm.updateBgmEnabled(it) },
-                            onBgmVolumeChange = { vm.updateBgmVolume(it) },
-                            onSfxEnabledChange = { vm.updateSfxEnabled(it) },
-                            onPreviewBgmGroup = { vm.previewBgmGroup(it) },
-                            onStopBgmPreview = { vm.stopBgmPreview() },
-                            onPreviewSfxCue = { vm.previewSfxCue(it) },
-                            onImportBgmGroup = { grp ->
-                                pendingBgmGroup = grp
-                                bgmGroupLauncher.launch(arrayOf("audio/*", "*/*"))
-                            },
-                            onPreloadEnabledChange = { vm.setPreloadEnabled(it) },
-                            onWakeLockEnabledChange = { vm.setWakeLockEnabled(it) },
-                            onOpenBatterySettings = { vm.openBatteryOptimizationSettings(context) },
-                            onTriggerPreload10 = { vm.triggerPreload10Chapters() },
-                            onExportBackup = { exportBackupLauncher.launch("SwarKatha_Backup.zip") },
-                            onRestoreBackup = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) },
-                            onOpenTools = {
-                                showSettingsSheet = false
-                                toolsInitialTab = 0
-                                showToolsSheet = true
-                            },
-                            onClearCache = { vm.clearPreloadBufferManually() },
-                            onClearCrashLog = { vm.clearCrashLog() },
-                            onCopyToast = { vm.showToast(it) }
                         )
                     }
                 }

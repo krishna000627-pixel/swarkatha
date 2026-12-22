@@ -174,8 +174,16 @@ data class TtsVoiceInfo(
     val isHindi: Boolean
 )
 
+data class ListeningStats(
+    val todaySeconds: Long = 0L,
+    val totalSeconds: Long = 0L,
+    val dailyStreak: Int = 0,
+    val lastDateKey: String = ""
+)
+
 data class PlayerUiState(
     val albums: List<AlbumPack> = emptyList(),
+    val albumProgressPct: Map<String, Float> = emptyMap(),
     val selectedAlbumId: String? = null,
     val chapters: List<Chapter> = emptyList(),
     val currentChapterId: String? = null,
@@ -202,6 +210,9 @@ data class PlayerUiState(
     val applyGlossaryLive: Boolean = true,
     val linePauseMs: Int = 180,
     val autoNextChapter: Boolean = true,
+    val repeatLineEnabled: Boolean = false,
+    val audioFocusEnabled: Boolean = true,
+    val headsetPauseEnabled: Boolean = true,
     val scriptFontSizeSp: Float = 18f,
     val chapterSortOrder: ChapterSortOrder = ChapterSortOrder.NUMBER_ASC,
     val searchQuery: String = "",
@@ -211,11 +222,18 @@ data class PlayerUiState(
         SpeakerRole.M to CastVoiceConfig(rate = SpeakerRole.M.defaultRate, pitch = SpeakerRole.M.defaultPitch),
         SpeakerRole.F to CastVoiceConfig(rate = SpeakerRole.F.defaultRate, pitch = SpeakerRole.F.defaultPitch)
     ),
+    val useCustomVoiceProfile: Boolean = false,
+    val hideGlossaryForAlbum: Boolean = false,
+    val spoilerSafeGlossary: Boolean = false,
+    val hideEmptyGlossaryCategories: Boolean = true,
+    val scriptTapLookupEnabled: Boolean = true,
+    val pinnedGlossaryIds: Set<String> = emptySet(),
     val chapterProgress: Map<String, Int> = emptyMap(),
     val glossaryRules: List<GlossaryRule> = emptyList(),
     val glossaryEntries: List<GlossaryEntry> = emptyList(),
     val glossaryRuleHits: Map<String, Int> = emptyMap(),
     val bookmarks: List<BookmarkItem> = emptyList(),
+    val listeningStats: ListeningStats = ListeningStats(),
     val auditReport: AuditReport? = null,
     val lastCrashLog: String? = null,
     val lastImportSummary: ImportSummary? = null,

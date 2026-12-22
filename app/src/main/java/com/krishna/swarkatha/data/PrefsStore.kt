@@ -62,6 +62,98 @@ class PrefsStore(context: Context) {
         }
         set(value) = prefs.edit().putString("chapter_sort_order", value.name).apply()
 
+    var repeatLineEnabled: Boolean
+        get() = prefs.getBoolean("repeat_line_enabled", false)
+        set(value) = prefs.edit().putBoolean("repeat_line_enabled", value).apply()
+
+    var audioFocusEnabled: Boolean
+        get() = prefs.getBoolean("audio_focus_enabled", true)
+        set(value) = prefs.edit().putBoolean("audio_focus_enabled", value).apply()
+
+    var headsetPauseEnabled: Boolean
+        get() = prefs.getBoolean("headset_pause_enabled", true)
+        set(value) = prefs.edit().putBoolean("headset_pause_enabled", value).apply()
+
+    var spoilerSafeGlossary: Boolean
+        get() = prefs.getBoolean("spoiler_safe_glossary", false)
+        set(value) = prefs.edit().putBoolean("spoiler_safe_glossary", value).apply()
+
+    var hideEmptyGlossaryCategories: Boolean
+        get() = prefs.getBoolean("hide_empty_glossary_cats", true)
+        set(value) = prefs.edit().putBoolean("hide_empty_glossary_cats", value).apply()
+
+    var scriptTapLookupEnabled: Boolean
+        get() = prefs.getBoolean("script_tap_lookup_enabled", true)
+        set(value) = prefs.edit().putBoolean("script_tap_lookup_enabled", value).apply()
+
+    fun isGlossaryHiddenForAlbum(albumId: String): Boolean =
+        prefs.getBoolean("hide_glossary_album_$albumId", false)
+
+    fun setGlossaryHiddenForAlbum(albumId: String, hidden: Boolean) =
+        prefs.edit().putBoolean("hide_glossary_album_$albumId", hidden).apply()
+
+    fun getPinnedGlossaryIds(albumId: String): Set<String> =
+        prefs.getStringSet("pinned_glossary_$albumId", emptySet())?.toSet() ?: emptySet()
+
+    fun setPinnedGlossaryIds(albumId: String, ids: Set<String>) =
+        prefs.edit().putStringSet("pinned_glossary_$albumId", ids.toSet()).apply()
+
+    fun isCustomVoiceProfileEnabled(albumId: String): Boolean =
+        prefs.getBoolean("custom_voice_album_$albumId", false)
+
+    fun setCustomVoiceProfileEnabled(albumId: String, enabled: Boolean) =
+        prefs.edit().putBoolean("custom_voice_album_$albumId", enabled).apply()
+
+    fun getAlbumCastConfig(albumId: String, role: SpeakerRole): CastVoiceConfig {
+        val fallback = getCastConfig(role)
+        val voice = prefs.getString("voice_${albumId}_${role.code}", null) ?: fallback.voiceName
+        val rate = if (prefs.contains("rate_${albumId}_${role.code}")) prefs.getFloat("rate_${albumId}_${role.code}", fallback.rate) else fallback.rate
+        val pitch = if (prefs.contains("pitch_${albumId}_${role.code}")) prefs.getFloat("pitch_${albumId}_${role.code}", fallback.pitch) else fallback.pitch
+        return CastVoiceConfig(voiceName = voice, rate = rate, pitch = pitch)
+    }
+
+    fun setAlbumCastConfig(albumId: String, role: SpeakerRole, config: CastVoiceConfig) {
+        prefs.edit()
+            .putString("voice_${albumId}_${role.code}", config.voiceName)
+            .putFloat("rate_${albumId}_${role.code}", config.rate)
+            .putFloat("pitch_${albumId}_${role.code}", config.pitch)
+            .apply()
+    }
+
+    fun getAlbumProgressPct(albumId: String): Float =
+        prefs.getFloat("album_pct_$albumId", 0f).coerceIn(0f, 1f)
+
+    fun setAlbumProgressPct(albumId: String, pct: Float) =
+        prefs.edit().putFloat("album_pct_$albumId", pct.coerceIn(0f, 1f)).apply()
+
+    fun loadListeningStats(todayKey: String): ListeningStats {
+        val lastDate = prefs.getString("stats_last_date", "").orEmpty()
+        val total = prefs.getLong("stats_total_sec", 0L)
+        val today = if (lastDate == todayKey) prefs.getLong("stats_today_sec", 0L) else 0L
+        val streak = prefs.getInt("stats_streak", 0)
+        return ListeningStats(todaySeconds = today, totalSeconds = total, dailyStreak = streak, lastDateKey = lastDate)
+    }
+
+    fun addListeningSeconds(seconds: Long, todayKey: String, yesterdayKey: String): ListeningStats {
+        val lastDate = prefs.getString("stats_last_date", "").orEmpty()
+        val prevToday = if (lastDate == todayKey) prefs.getLong("stats_today_sec", 0L) else 0L
+        val prevStreak = prefs.getInt("stats_streak", 0)
+        val nextStreak = when (lastDate) {
+            todayKey -> prevStreak.coerceAtLeast(1)
+            yesterdayKey -> prevStreak + 1
+            else -> 1
+        }
+        val nextToday = prevToday + seconds
+        val nextTotal = prefs.getLong("stats_total_sec", 0L) + seconds
+        prefs.edit()
+            .putString("stats_last_date", todayKey)
+            .putLong("stats_today_sec", nextToday)
+            .putLong("stats_total_sec", nextTotal)
+            .putInt("stats_streak", nextStreak)
+            .apply()
+        return ListeningStats(todaySeconds = nextToday, totalSeconds = nextTotal, dailyStreak = nextStreak, lastDateKey = todayKey)
+    }
+
     fun getLastChapterForAlbum(albumId: String): String? =
         prefs.getString("last_chapter_album_$albumId", null)
 
@@ -108,7 +200,7 @@ class PrefsStore(context: Context) {
     }
 
     fun loadGlossary(): List<GlossaryRule> {
-        val raw = prefs.getString("glossary_json", null) ?: return ManifestTools.DEFAULT_GLOSSARY
+        val raw = prefs.getString("glossary_json", null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             val list = mutableListOf<GlossaryRule>()
@@ -119,7 +211,7 @@ class PrefsStore(context: Context) {
                 if (f.isNotEmpty()) list.add(GlossaryRule(f, r))
             }
             list
-        }.getOrDefault(ManifestTools.DEFAULT_GLOSSARY)
+        }.getOrDefault(emptyList())
     }
 
     fun saveGlossary(rules: List<GlossaryRule>) {
@@ -198,8 +290,14 @@ class PrefsStore(context: Context) {
             val k = keys.next()
             when (val v = obj.opt(k)) {
                 is Boolean -> editor.putBoolean(k, v)
-                is Int -> editor.putInt(k, v)
-                is Long -> editor.putInt(k, v.toInt())
+                is Int -> {
+                    if (k == "stats_total_sec" || k == "stats_today_sec") editor.putLong(k, v.toLong())
+                    else editor.putInt(k, v)
+                }
+                is Long -> {
+                    if (k == "stats_total_sec" || k == "stats_today_sec" || k == "bookmarks_created_at") editor.putLong(k, v)
+                    else editor.putInt(k, v.toInt())
+                }
                 is Double -> editor.putFloat(k, v.toFloat())
                 is String -> editor.putString(k, v)
             }

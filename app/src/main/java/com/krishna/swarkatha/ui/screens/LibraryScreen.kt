@@ -1,26 +1,24 @@
 package com.krishna.swarkatha.ui.screens
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -36,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,44 +50,28 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Ultra-clean Home screen: Greeting + Import + Settings, Jump Back In card,
+ * and a 2-column Novels grid with subtle progress bars and long-press/menu actions.
+ * Glossary & Bookmarks intentionally live on dedicated pages (never cluttering Home).
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun LibraryScreen(
+fun HomeScreen(
     state: PlayerUiState,
-    onSearchChange: (String) -> Unit,
-    onSelectAlbum: (AlbumPack) -> Unit,
-    onDeleteAlbum: (AlbumPack) -> Unit,
-    onUpdateAlbumMeta: (title: String, author: String, description: String) -> Unit,
-    onPickAlbumCover: () -> Unit,
-    onSelectChapter: (Chapter) -> Unit,
-    onMarkChapterCompleted: (Chapter) -> Unit,
-    onResetChapterProgress: (Chapter) -> Unit,
-    onSetSortOrder: (ChapterSortOrder) -> Unit,
     onImportNewPack: () -> Unit,
-    onAddFilesToAlbum: () -> Unit,
-    onUpdateAlbumZip: () -> Unit = {},
     onOpenSettings: () -> Unit,
-    onOpenTools: () -> Unit,
-    onOpenBookmarks: () -> Unit,
-    onPreloadNow: () -> Unit,
-    onResumeClick: () -> Unit
+    onOpenNovel: (AlbumPack) -> Unit,
+    onOpenNovelDetails: (AlbumPack) -> Unit,
+    onUpdateAlbumZip: (AlbumPack) -> Unit,
+    onDeleteAlbum: (AlbumPack) -> Unit,
+    onResumePlayer: () -> Unit
 ) {
     val activeAlbum = state.selectedAlbum
-    val scope = rememberCoroutineScope()
-    val homeListState = rememberLazyListState()
-    val storyListState = rememberLazyListState()
-    var showStoryPage by remember { mutableStateOf(false) }
-    var showDetailsSheet by remember { mutableStateOf(false) }
-    var showEditMetaDialog by remember { mutableStateOf(false) }
-    var showChapterJumpDialog by remember { mutableStateOf(false) }
+    val currentCh = state.currentChapter
     var confirmDeleteAlbum by remember { mutableStateOf<AlbumPack?>(null) }
-    var moodFilter by remember { mutableStateOf("all") }
-    var searchExpanded by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = showStoryPage) {
-        showStoryPage = false
-    }
 
     val greeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
@@ -101,191 +82,56 @@ fun LibraryScreen(
         }
     }
 
-    val searchQuery = state.searchQuery.trim()
-    var debouncedSearch by remember { mutableStateOf(searchQuery) }
-    LaunchedEffect(searchQuery) {
-        if (searchQuery.isEmpty()) debouncedSearch = ""
-        else {
-            delay(180L)
-            debouncedSearch = searchQuery
-        }
-    }
-
-    // Async filtering + full-text line search off the UI thread (zero ANR on 700+ chapters!)
-    val filteredWithSnippets by produceState(
-        initialValue = emptyList<Pair<Chapter, String?>>(),
-        key1 = state.chapters,
-        key2 = debouncedSearch to moodFilter,
-        key3 = state.chapterProgress to state.chapterSortOrder
-    ) {
-        value = withContext(Dispatchers.Default) {
-            val base = state.chapters.mapNotNull { ch ->
-                val doneLine = state.chapterProgress[ch.id] ?: 0
-                val isCompleted = ch.lineCount > 0 && doneLine >= (ch.lineCount - 1)
-                val matchesMood = when (moodFilter) {
-                    "all" -> true
-                    "unfinished" -> !isCompleted
-                    else -> ch.dominantBgm.equals(moodFilter, ignoreCase = true)
-                }
-                if (!matchesMood) return@mapNotNull null
-
-                val snippet: String? = if (debouncedSearch.isEmpty()) {
-                    null
-                } else if (
-                    ch.number.toString().contains(debouncedSearch) ||
-                    ch.title.contains(debouncedSearch, ignoreCase = true) ||
-                    ch.dominantBgm.contains(debouncedSearch, ignoreCase = true)
-                ) {
-                    null
-                } else {
-                    val hit = ch.lines.firstOrNull { it.text.contains(debouncedSearch, ignoreCase = true) }
-                    if (hit != null) "L${hit.index + 1}: ${hit.text}" else return@mapNotNull null
-                }
-                ch to snippet
-            }
-
-            when (state.chapterSortOrder) {
-                ChapterSortOrder.NUMBER_ASC -> base.sortedWith(compareBy({ it.first.number }, { it.first.id }))
-                ChapterSortOrder.NUMBER_DESC -> base.sortedWith(compareByDescending<Pair<Chapter, String?>> { it.first.number }.thenByDescending { it.first.id })
-                ChapterSortOrder.UNFINISHED_FIRST -> base.sortedWith(
-                    compareBy<Pair<Chapter, String?>> { (ch, _) ->
-                        val done = state.chapterProgress[ch.id] ?: 0
-                        if (ch.lineCount > 0 && done >= ch.lineCount - 1) 1 else 0
-                    }.thenBy { it.first.number }
-                )
-            }
-        }
-    }
-
-    val activeAlbumBookmarksCount = remember(state.bookmarks, activeAlbum?.id) {
-        if (activeAlbum == null) 0
-        else state.bookmarks.count { bm ->
-            val bAlbum = bm.albumId.ifBlank { bm.chapterId.substringBefore("__", "") }
-            bAlbum == activeAlbum.id
-        }
-    }
-
-    val completedStats = remember(state.chapters, state.chapterProgress) {
-        var doneCount = 0
-        var remainingChars = 0L
-        for (ch in state.chapters) {
-            val done = state.chapterProgress[ch.id] ?: 0
-            if (ch.lineCount > 0 && done >= ch.lineCount - 1) {
-                doneCount++
-            } else {
-                val fracLeft = if (ch.lineCount > 0) (1f - (done.toFloat() / ch.lineCount)).coerceIn(0f, 1f) else 1f
-                remainingChars += (ch.totalChars * fracLeft).toLong()
-            }
-        }
-        doneCount to remainingChars
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBg)
-    ) {
-        // Blurred ambient cover glow behind header (downsampled to 160px!)
-        if (activeAlbum?.coverPath != null) {
-            Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
-                AlbumCoverImage(
-                    coverPath = activeAlbum.coverPath,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize().blur(80.dp),
-                    maxDimPx = 160
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(PurpleGlowMid.copy(alpha = 0.85f), ObsidianBg, ObsidianBg)
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(Color(0x66000000), Color(0xBB000000), ObsidianBg)))
-                )
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(260.dp)
-                    .background(Brush.verticalGradient(listOf(PurpleGlowTop.copy(alpha = 0.7f), ObsidianBg)))
             )
-        }
-
-        val listBottomPadding = if (state.currentChapter != null) 116.dp else 32.dp
-
-        AnimatedContent(
-            targetState = showStoryPage && activeAlbum != null,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "home_story_switch"
-        ) { inStory ->
-            LazyColumn(
-                state = if (inStory) storyListState else homeListState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = listBottomPadding)
-            ) {
-                // Top Bar
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = if (inStory) 10.dp else 20.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (inStory) {
-                            IconButton(onClick = { showStoryPage = false }) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Home", tint = Color.White)
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (inStory) (activeAlbum?.title ?: "Story") else greeting,
-                                fontSize = if (inStory) 20.sp else 24.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.5).sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = when {
-                                    state.isPreloadingActive -> "Preloading ${state.preloadedChaptersCount}/10 chapters"
-                                    inStory && activeAlbum != null -> "${activeAlbum.chapterCount} episodes • ${state.glossaryEntries.size} glossary terms"
-                                    else -> "${state.albums.size} novel${if (state.albums.size == 1) "" else "s"} in your shelf"
-                                },
-                                fontSize = 11.5.sp,
-                                color = if (state.isPreloadingActive) AccentAmber else TextSecondary
-                            )
-                        }
-                        if (inStory) {
-                            GlassCircleButton(
-                                icon = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = "Search",
-                                onClick = {
-                                    searchExpanded = !searchExpanded
-                                    if (!searchExpanded) onSearchChange("")
-                                }
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            GlassCircleButton(
-                                icon = Icons.AutoMirrored.Rounded.MenuBook,
-                                contentDescription = "Glossary",
-                                onClick = onOpenTools
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        } else {
-                            if (state.bookmarks.isNotEmpty()) {
-                                GlassCircleButton(
-                                    icon = Icons.Rounded.Bookmarks,
-                                    contentDescription = "Bookmarks",
-                                    onClick = onOpenBookmarks
-                                )
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            GlassCircleButton(
-                                icon = Icons.Rounded.Add,
-                                contentDescription = "Import Novel",
-                                onClick = onImportNewPack
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
+    ) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = if (currentCh != null) 108.dp else 32.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Top Header
+            item(span = { GridItemSpan(2) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = greeting,
+                            color = AccentAmber,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.3.sp
+                        )
+                        Text(
+                            text = "SwarKatha",
+                            color = TextPrimary,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GlassCircleButton(
+                            icon = Icons.Rounded.Add,
+                            contentDescription = "Import Pack",
+                            onClick = onImportNewPack
+                        )
                         GlassCircleButton(
                             icon = Icons.Rounded.Settings,
                             contentDescription = "Settings",
@@ -293,773 +139,266 @@ fun LibraryScreen(
                         )
                     }
                 }
+            }
 
-                // Expandable Search Pill (matches title, ep #, mood, OR dialogue lines!)
-                if (inStory) {
-                    item {
-                        AnimatedVisibility(
-                            visible = searchExpanded,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically()
-                        ) {
-                            OutlinedTextField(
-                                value = state.searchQuery,
-                                onValueChange = onSearchChange,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                                    .height(50.dp),
-                                placeholder = { Text("Search episode, mood, or dialogue text...", color = TextMuted, fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp)) },
-                                trailingIcon = if (state.searchQuery.isNotEmpty()) {
-                                    {
-                                        IconButton(onClick = { onSearchChange("") }) {
-                                            Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                } else null,
-                                singleLine = true,
-                                shape = RoundedCornerShape(50),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = AccentAmber.copy(alpha = 0.7f),
-                                    unfocusedBorderColor = GlassStroke,
-                                    focusedContainerColor = Color(0xCC14141A),
-                                    unfocusedContainerColor = Color(0xAA14141A),
-                                    focusedTextColor = TextPrimary,
-                                    unfocusedTextColor = TextPrimary
-                                )
-                            )
-                        }
-                    }
+            if (state.isImporting) {
+                item(span = { GridItemSpan(2) }) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)),
+                        color = AccentAmber,
+                        trackColor = Color(0x22FFFFFF)
+                    )
                 }
+            }
 
-                // Empty State
-                if (state.albums.isEmpty()) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 28.dp, vertical = 72.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(88.dp),
-                                shape = CircleShape,
-                                color = GlassFill,
-                                border = BorderStroke(1.dp, GlassStroke)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(40.dp))
-                                }
-                            }
-                            Text("No novels yet", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                            Text(
-                                "Import a story pack (.zip) with cover art, BGM tracks, SFX cues, glossary.json, and Hindi chapters.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                textAlign = TextAlign.Center,
-                                color = TextSecondary
-                            )
-                            Button(
-                                onClick = onImportNewPack,
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Import Story Pack", color = Color.Black, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    return@LazyColumn
-                }
-
-                if (!inStory) {
-                    // HOME PAGE: Jump Back In card
-                    val cur = state.currentChapter
-                    if (activeAlbum != null && cur != null) {
-                        item {
-                            val curLine = state.chapterProgress[cur.id] ?: 0
-                            val pct = if (cur.lineCount > 0) (curLine.toFloat() / cur.lineCount.toFloat()).coerceIn(0f, 1f) else 0f
-                            val remChars = cur.lines.drop(curLine).sumOf { it.text.length }
-                            val eta = formatDurationEstimate(remChars, state.globalSpeed)
-
-                            SectionHeader("Jump Back In")
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp)
-                                    .clickable { onResumeClick() },
-                                shape = RoundedCornerShape(18.dp),
-                                color = Color(0x28FFFFFF),
-                                border = BorderStroke(0.75.dp, GlassStroke)
-                            ) {
-                                Column {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        AlbumCoverImage(
-                                            coverPath = activeAlbum.coverPath,
-                                            contentDescription = activeAlbum.title,
-                                            modifier = Modifier.size(62.dp).clip(RoundedCornerShape(12.dp))
-                                        )
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                if (state.isPlaying) {
-                                                    PlayingBars(color = AccentAmber, maxHeight = 12.dp, barWidth = 2.5.dp, isPlaying = true)
-                                                }
-                                                Text(activeAlbum.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                            Text("Ep ${cur.number} • ${(pct * 100).toInt()}% • $eta left", color = AccentAmber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                            Text(cleanTitle(cur.title), color = TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Surface(
-                                            modifier = Modifier.size(42.dp).clickable { onResumeClick() },
-                                            shape = CircleShape,
-                                            color = Color.White
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = Color.Black, modifier = Modifier.size(24.dp))
-                                            }
-                                        }
-                                    }
-                                    LinearProgressIndicator(
-                                        progress = { pct },
-                                        modifier = Modifier.fillMaxWidth().height(2.5.dp),
-                                        color = AccentAmber,
-                                        trackColor = Color(0x22FFFFFF)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Quick Home shortcuts strip
-                    if (activeAlbum != null) {
-                        item {
+            // Jump Back In card
+            if (activeAlbum != null && currentCh != null) {
+                item(span = { GridItemSpan(2) }) {
+                    val lineProg = if (currentCh.lineCount > 0) {
+                        (state.currentLineIndex.toFloat() / currentCh.lineCount.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = CardSurface,
+                        border = BorderStroke(0.75.dp, GlassStroke),
+                        modifier = Modifier.fillMaxWidth().clickable { onResumePlayer() }
+                    ) {
+                        Column {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                HomeQuickChip(
-                                    icon = Icons.AutoMirrored.Rounded.MenuBook,
-                                    label = "Glossary",
-                                    badge = if (activeAlbum.glossaryCount > 0) "${activeAlbum.glossaryCount}" else null,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = onOpenTools
-                                )
-                                HomeQuickChip(
-                                    icon = Icons.Rounded.Bookmarks,
-                                    label = "Bookmarks",
-                                    badge = if (state.bookmarks.isNotEmpty()) "${state.bookmarks.size}" else null,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = onOpenBookmarks
-                                )
-                            }
-                        }
-                    }
-
-                    // Clean 2-column novel shelf (just 1 "+ Import Novel" card — no empty wall!)
-                    item {
-                        SectionHeader("Your Novels", actionLabel = "+ Import", onAction = onImportNewPack)
-                        val gridEntries: List<AlbumPack?> = state.albums + listOf(null)
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            gridEntries.chunked(2).forEach { pair ->
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    pair.forEach { album ->
-                                        if (album != null) {
-                                            val isSelected = album.id == activeAlbum?.id
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .aspectRatio(0.78f)
-                                                    .clip(RoundedCornerShape(18.dp))
-                                                    .background(CardSurface)
-                                                    .clickable {
-                                                        onSelectAlbum(album)
-                                                        showStoryPage = true
-                                                    }
-                                            ) {
-                                                AlbumCoverImage(album.coverPath, album.title, Modifier.fillMaxSize())
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x33000000), Color(0xDD000000))))
-                                                )
-                                                Row(
-                                                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    if (isSelected) {
-                                                        Surface(shape = RoundedCornerShape(50), color = AccentOrange) {
-                                                            Text("ACTIVE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
-                                                        }
-                                                    }
-                                                    if (album.glossaryCount > 0) {
-                                                        Surface(shape = RoundedCornerShape(50), color = Color(0xAA000000), border = BorderStroke(0.5.dp, GlassStroke)) {
-                                                            Text("${album.glossaryCount} terms", color = AccentAmber, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                                        }
-                                                    }
-                                                }
-                                                Column(modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-                                                    Text(album.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
-                                                    Spacer(Modifier.height(2.dp))
-                                                    Text("${album.chapterCount} episodes", color = Color(0xCCD4D4DE), fontSize = 11.sp)
-                                                }
-                                            }
-                                        } else {
-                                            Surface(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .aspectRatio(0.78f)
-                                                    .clickable { onImportNewPack() },
-                                                shape = RoundedCornerShape(18.dp),
-                                                color = Color(0x14FFFFFF),
-                                                border = BorderStroke(1.dp, GlassStroke)
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.fillMaxSize().padding(16.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.Center
-                                                ) {
-                                                    Surface(modifier = Modifier.size(46.dp), shape = CircleShape, color = Color(0x24FFFFFF)) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            Icon(Icons.Rounded.Add, contentDescription = "Add Novel", tint = AccentAmber, modifier = Modifier.size(24.dp))
-                                                        }
-                                                    }
-                                                    Spacer(Modifier.height(10.dp))
-                                                    Text("Import Novel", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                                    Text(".zip story pack", color = TextMuted, fontSize = 11.sp)
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                } else if (activeAlbum != null) {
-                    // STORY PAGE
-                    val cur = state.currentChapter
-                    val completedCount = completedStats.first
-                    val totalPct = if (state.chapters.isNotEmpty()) completedCount.toFloat() / state.chapters.size.toFloat() else 0f
-                    val totalRemainingEta = formatDurationEstimate(completedStats.second.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), state.globalSpeed)
-                    val curIdx = state.chapters.indexOfFirst { it.id == cur?.id }.coerceAtLeast(0)
-                    val quickItems = state.chapters.drop(curIdx).take(6).ifEmpty { state.chapters.take(6) }
-
-                    // Hero Banner
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 6.dp)
-                                .height(206.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .clickable { onResumeClick() }
-                        ) {
-                            AlbumCoverImage(activeAlbum.coverPath, activeAlbum.title, Modifier.fillMaxSize())
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Brush.verticalGradient(listOf(Color(0x18000000), Color(0x66000000), Color(0xF0000000))))
-                            )
-                            Surface(
-                                modifier = Modifier.align(Alignment.TopStart).padding(14.dp).clickable { onPreloadNow() },
-                                shape = RoundedCornerShape(50),
-                                color = Color(0x99000000),
-                                border = BorderStroke(0.75.dp, GlassStroke)
-                            ) {
-                                Text(
-                                    text = if (state.isPreloadingActive) "Preloading ${state.preloadedChaptersCount}/10"
-                                    else if (state.preloadedChaptersCount > 0) "${state.preloadedChaptersCount} ch cached"
-                                    else "Tap to preload",
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    color = AccentAmber,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(activeAlbum.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            "$completedCount/${state.chapters.size} done • ${(totalPct * 100).toInt()}% • $totalRemainingEta left",
-                                            color = Color(0xFFD4D4DE),
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Surface(
-                                        modifier = Modifier.size(46.dp).clickable { onResumeClick() },
-                                        shape = CircleShape,
-                                        color = Color.White
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = "Play", tint = Color.Black, modifier = Modifier.size(26.dp))
-                                        }
-                                    }
-                                }
-                                LinearProgressIndicator(
-                                    progress = { totalPct },
-                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(4.dp)),
-                                    color = AccentAmber,
-                                    trackColor = Color(0x33FFFFFF)
-                                )
-                            }
-                        }
-                    }
-
-                    // Action pills row: Glossary | Bookmarks | Update ZIP | Details
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            StoryActionPill(Icons.AutoMirrored.Rounded.MenuBook, "Glossary (${state.glossaryEntries.size})", onOpenTools)
-                            StoryActionPill(Icons.Rounded.Bookmarks, "Saved ($activeAlbumBookmarksCount)", onOpenBookmarks)
-                            StoryActionPill(Icons.Rounded.Pin, "Jump Ep") { showChapterJumpDialog = true }
-                            StoryActionPill(Icons.Rounded.SystemUpdateAlt, "Update ZIP", onUpdateAlbumZip)
-                            StoryActionPill(Icons.Rounded.Info, "Details") { showDetailsSheet = true }
-                        }
-                    }
-
-                    // About This Novel preview
-                    item {
-                        val descText = activeAlbum.description.ifBlank {
-                            "No synopsis yet. Tap to edit title, author, synopsis, or manage story pack files."
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
-                                .clickable { showDetailsSheet = true },
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color(0x18FFFFFF),
-                            border = BorderStroke(0.75.dp, GlassStroke)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("About this novel", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    Text("Manage ›", color = AccentAmber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                                if (activeAlbum.author.isNotBlank()) {
-                                    Text(activeAlbum.author, color = AccentAmber.copy(alpha = 0.85f), fontSize = 11.5.sp)
-                                }
-                                Text(descText, color = TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-
-                    // Quick Pick grid
-                    if (quickItems.isNotEmpty() && searchQuery.isEmpty()) {
-                        item {
-                            SectionHeader("Quick Pick")
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                quickItems.chunked(2).forEach { pair ->
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        pair.forEach { ch ->
-                                            val isCurrent = ch.id == cur?.id
-                                            Surface(
-                                                modifier = Modifier.weight(1f).height(50.dp).clickable { onSelectChapter(ch) },
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = if (isCurrent) Color(0x36FFFFFF) else Color(0x22FFFFFF),
-                                                border = if (isCurrent) BorderStroke(0.75.dp, AccentAmber.copy(alpha = 0.55f)) else null
-                                            ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    AlbumCoverImage(
-                                                        activeAlbum.coverPath,
-                                                        null,
-                                                        Modifier.size(50.dp).clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp)),
-                                                        maxDimPx = 128
-                                                    )
-                                                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                                                        Text("Ep ${ch.number}", color = if (isCurrent) AccentAmber else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                                        Text(cleanTitle(ch.title), color = TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Filter chips + Sort toggle + Jump / Scroll-to-Current
-                    item {
-                        SectionHeader(
-                            title = "All Episodes (${filteredWithSnippets.size})",
-                            actionLabel = "⇄ ${state.chapterSortOrder.label}",
-                            onAction = {
-                                val values = ChapterSortOrder.entries
-                                val next = values[(values.indexOf(state.chapterSortOrder) + 1) % values.size]
-                                onSetSortOrder(next)
-                            }
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (cur != null) {
-                                Surface(
-                                    modifier = Modifier.clickable {
-                                        val idx = filteredWithSnippets.indexOfFirst { it.first.id == cur.id }
-                                        if (idx >= 0) {
-                                            scope.launch { storyListState.animateScrollToItem((idx + 6).coerceAtLeast(0)) }
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    color = AccentOrange.copy(alpha = 0.22f),
-                                    border = BorderStroke(0.75.dp, AccentAmber.copy(alpha = 0.55f))
-                                ) {
-                                    Text(
-                                        text = "→ Ep ${cur.number}",
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        color = AccentAmber,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                            listOf(
-                                "all" to "All",
-                                "unfinished" to "Unfinished",
-                                "calm" to "Calm",
-                                "tense" to "Tense",
-                                "battle" to "Battle",
-                                "sad" to "Sad",
-                                "mystery" to "Mystery"
-                            ).forEach { (key, label) ->
-                                val active = moodFilter == key
-                                Surface(
-                                    modifier = Modifier.clickable { moodFilter = key },
-                                    shape = RoundedCornerShape(50),
-                                    color = if (active) Color.White else GlassFill,
-                                    border = if (active) null else BorderStroke(0.75.dp, GlassStroke)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                        color = if (active) Color.Black else TextPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                    }
-
-                    items(filteredWithSnippets, key = { it.first.id }) { (ch, snippet) ->
-                        var rowMenuOpen by remember(ch.id) { mutableStateOf(false) }
-                        val isActive = ch.id == state.currentChapter?.id
-                        val doneLine = state.chapterProgress[ch.id] ?: 0
-                        val pct = if (ch.lineCount > 0) (doneLine.toFloat() / ch.lineCount.toFloat()).coerceIn(0f, 1f) else 0f
-                        val isDone = pct >= 0.98f
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(if (isActive) Color(0x18FFFFFF) else Color.Transparent)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSelectChapter(ch) }
-                                    .padding(start = 20.dp, end = 8.dp, top = 11.dp, bottom = 10.dp),
+                                modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(if (isActive) AccentOrange else CardSurface),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isActive && state.isPlaying) {
-                                        PlayingBars(color = Color.White, maxHeight = 16.dp, barWidth = 3.dp, isPlaying = true)
-                                    } else {
-                                        Text("${ch.number}", color = if (isActive) Color.White else if (isDone) AccentAmber else TextSecondary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(cleanTitle(ch.title), color = if (isActive) AccentAmber else TextPrimary, fontSize = 14.5.sp, fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        MoodDot(ch.dominantBgm)
-                                        Text(
-                                            text = "Ep ${ch.number} • ${formatDurationEstimate(ch.totalChars, state.globalSpeed)} • ${ch.lineCount} lines" +
-                                                if (pct > 0f) " • ${(pct * 100).toInt()}%" else "",
-                                            color = TextMuted,
-                                            fontSize = 11.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (!snippet.isNullOrBlank()) {
-                                        Text(
-                                            text = snippet,
-                                            color = AccentAmber.copy(alpha = 0.85f),
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                if (isDone) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Completed", tint = SuccessGreen, modifier = Modifier.size(18.dp))
-                                }
-                                Box {
-                                    IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(32.dp)) {
-                                        Icon(Icons.Rounded.MoreVert, contentDescription = "Episode Options", tint = TextMuted, modifier = Modifier.size(18.dp))
-                                    }
-                                    DropdownMenu(
-                                        expanded = rowMenuOpen,
-                                        onDismissRequest = { rowMenuOpen = false },
-                                        modifier = Modifier.background(CardElevated)
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Mark Complete", color = TextPrimary, fontSize = 13.sp) },
-                                            leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(18.dp)) },
-                                            onClick = {
-                                                rowMenuOpen = false
-                                                onMarkChapterCompleted(ch)
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Reset Progress", color = TextPrimary, fontSize = 13.sp) },
-                                            leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
-                                            onClick = {
-                                                rowMenuOpen = false
-                                                onResetChapterProgress(ch)
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                            if (pct > 0.01f) {
-                                LinearProgressIndicator(
-                                    progress = { pct },
-                                    modifier = Modifier.fillMaxWidth().padding(start = 74.dp, end = 20.dp).height(1.5.dp),
-                                    color = if (isDone) SuccessGreen.copy(alpha = 0.65f) else AccentAmber.copy(alpha = 0.65f),
-                                    trackColor = Color(0x16FFFFFF)
+                                AlbumCoverImage(
+                                    coverPath = activeAlbum.coverPath,
+                                    contentDescription = activeAlbum.title,
+                                    modifier = Modifier.size(60.dp).clip(RoundedCornerShape(14.dp)),
+                                    maxDimPx = 180
                                 )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "JUMP BACK IN",
+                                        color = AccentAmber,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.9.sp
+                                    )
+                                    Text(
+                                        text = activeAlbum.title,
+                                        color = TextPrimary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Ep ${currentCh.number} • Line ${state.currentLineIndex + 1}/${currentCh.lineCount}",
+                                        color = TextSecondary,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = AccentOrange,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (state.isPlaying) {
+                                            PlayingBars(color = Color.White, maxHeight = 14.dp, barWidth = 2.5.dp, isPlaying = true)
+                                        } else {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = Color.White, modifier = Modifier.size(22.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { lineProg },
+                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                                color = AccentAmber,
+                                trackColor = Color(0x1EFFFFFF)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section Title
+            item(span = { GridItemSpan(2) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Your Novels", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("${state.albums.size}", color = TextMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (state.albums.isEmpty()) {
+                item(span = { GridItemSpan(2) }) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = CardSurface,
+                        border = BorderStroke(0.75.dp, GlassStroke),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.LibraryBooks, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(44.dp))
+                            Text("Your shelf is empty", color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Import a novel .zip pack or ch_XXX.json files to start listening with multi-voice Hindi TTS.",
+                                color = TextSecondary,
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp
+                            )
+                            Button(
+                                onClick = onImportNewPack,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Import Novel Pack", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
+            } else {
+                items(state.albums, key = { it.id }) { album ->
+                    val pct = (state.albumProgressPct[album.id] ?: 0f).coerceIn(0f, 1f)
+                    val isActive = album.id == state.selectedAlbumId
+                    var menuExpanded by remember { mutableStateOf(false) }
+
+                    Box {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = CardSurface,
+                            border = BorderStroke(0.75.dp, if (isActive) AccentAmber.copy(alpha = 0.5f) else GlassStroke),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = { onOpenNovel(album) },
+                                    onLongClick = { menuExpanded = true }
+                                )
+                        ) {
+                            Column {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(0.95f)
+                                ) {
+                                    AlbumCoverImage(
+                                        coverPath = album.coverPath,
+                                        contentDescription = album.title,
+                                        modifier = Modifier.fillMaxSize(),
+                                        maxDimPx = 360
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .align(Alignment.BottomCenter)
+                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB000000))))
+                                    )
+                                    // Subtle top-right overflow button
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0x88000000),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp)
+                                            .size(28.dp)
+                                            .clickable { menuExpanded = true }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Rounded.MoreVert, contentDescription = "Options", tint = Color.White, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    // Progress bar along bottom edge of cover
+                                    if (pct > 0f) {
+                                        LinearProgressIndicator(
+                                            progress = { pct },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .align(Alignment.BottomCenter),
+                                            color = AccentAmber,
+                                            trackColor = Color(0x44FFFFFF)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = album.title,
+                                        color = TextPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${album.chapterCount} ep" + if (pct > 0f) " • ${(pct * 100).roundToInt()}%" else "",
+                                        color = if (isActive) AccentAmber else TextMuted,
+                                        fontSize = 11.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            modifier = Modifier.background(CardElevated)
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Open", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuExpanded = false; onOpenNovel(album) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Novel Details", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuExpanded = false; onOpenNovelDetails(album) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Update ZIP", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuExpanded = false; onUpdateAlbumZip(album) }
+                            )
+                            HorizontalDivider(color = GlassStroke)
+                            DropdownMenuItem(
+                                text = { Text("Remove", color = MoodBattle) },
+                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MoodBattle, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuExpanded = false; confirmDeleteAlbum = album }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 
-    // Novel Details Modal Sheet
-    if (showDetailsSheet && activeAlbum != null) {
-        ModalBottomSheet(
-            onDismissRequest = { showDetailsSheet = false },
-            containerColor = DeepSurface,
-            dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0x44FFFFFF)) }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    AlbumCoverImage(activeAlbum.coverPath, activeAlbum.title, Modifier.size(68.dp).clip(RoundedCornerShape(14.dp)))
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(activeAlbum.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                        if (activeAlbum.author.isNotBlank()) {
-                            Text(activeAlbum.author, color = AccentAmber, fontSize = 12.5.sp)
-                        }
-                    }
-                    IconButton(onClick = {
-                        showDetailsSheet = false
-                        showEditMetaDialog = true
-                    }) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "Edit Info", tint = AccentAmber)
-                    }
-                }
-
-                if (activeAlbum.description.isNotBlank()) {
-                    Text(activeAlbum.description, color = TextSecondary, fontSize = 13.5.sp, lineHeight = 20.sp)
-                }
-
-                HorizontalDivider(color = Color(0x18FFFFFF))
-
-                val completedCount = completedStats.first
-                val remEta = formatDurationEstimate(completedStats.second.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), state.globalSpeed)
-                DetailRow("Episodes", "${activeAlbum.chapterCount}")
-                DetailRow("Completed", "$completedCount / ${state.chapters.size} episodes")
-                DetailRow("Time Left", remEta)
-                DetailRow("Glossary Terms", "${state.glossaryEntries.size} lore • ${state.glossaryRules.size} rules")
-                DetailRow("Bookmarks", "$activeAlbumBookmarksCount saved")
-                DetailRow("BGM Groups", activeAlbum.bgmGroups.entries.joinToString { "${it.key} (${it.value})" }.ifBlank { "None" })
-                DetailRow("SFX Cues", activeAlbum.sfxCues.joinToString().ifBlank { "None" })
-
-                Spacer(Modifier.height(4.dp))
-
-                Button(
-                    onClick = {
-                        showDetailsSheet = false
-                        onUpdateAlbumZip()
-                    },
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
-                ) {
-                    Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Update Pack (.zip)", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = {
-                            showDetailsSheet = false
-                            onAddFilesToAlbum()
-                        },
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                    ) {
-                        Text("+ Add Files", color = Color.Black, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            showDetailsSheet = false
-                            onPickAlbumCover()
-                        },
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, GlassStroke)
-                    ) {
-                        Text("Change Cover", color = TextPrimary, fontSize = 12.5.sp)
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        showDetailsSheet = false
-                        confirmDeleteAlbum = activeAlbum
-                    },
-                    modifier = Modifier.fillMaxWidth().height(42.dp),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, MoodBattle.copy(alpha = 0.5f))
-                ) {
-                    Text("Remove Novel", color = MoodBattle, fontSize = 12.5.sp)
-                }
-            }
-        }
-    }
-
-    // Jump to Episode dialog (handy for 700+ episode novels!)
-    if (showChapterJumpDialog && state.chapters.isNotEmpty()) {
-        var epInput by remember { mutableStateOf("${state.currentChapter?.number ?: 1}") }
-        AlertDialog(
-            onDismissRequest = { showChapterJumpDialog = false },
-            containerColor = DeepSurface,
-            title = { Text("Jump to Episode", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(
-                    value = epInput,
-                    onValueChange = { epInput = it.filter { c -> c.isDigit() } },
-                    singleLine = true,
-                    label = { Text("Episode number (${state.chapters.minOf { it.number }} – ${state.chapters.maxOf { it.number }})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val num = epInput.toIntOrNull()
-                        val target = if (num != null) state.chapters.firstOrNull { it.number == num } else null
-                        if (target != null) {
-                            onSelectChapter(target)
-                        }
-                        showChapterJumpDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
-                ) { Text("Open") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showChapterJumpDialog = false }) { Text("Cancel", color = TextSecondary) }
-            }
-        )
-    }
-
-    // Edit Novel Metadata Dialog
-    if (showEditMetaDialog && activeAlbum != null) {
-        var title by remember(activeAlbum.id) { mutableStateOf(activeAlbum.title) }
-        var author by remember(activeAlbum.id) { mutableStateOf(activeAlbum.author) }
-        var description by remember(activeAlbum.id) { mutableStateOf(activeAlbum.description) }
-        AlertDialog(
-            onDismissRequest = { showEditMetaDialog = false },
-            containerColor = DeepSurface,
-            title = { Text("Edit Novel Details", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = title, onValueChange = { title = it }, singleLine = true, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = author, onValueChange = { author = it }, singleLine = true, label = { Text("Author") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Synopsis") }, minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth())
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onUpdateAlbumMeta(title, author, description)
-                        showEditMetaDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditMetaDialog = false }) { Text("Cancel", color = TextSecondary) }
-            }
-        )
-    }
-
-    // Delete Novel Confirmation Dialog
     confirmDeleteAlbum?.let { album ->
         AlertDialog(
             onDismissRequest = { confirmDeleteAlbum = null },
             containerColor = DeepSurface,
             title = { Text("Remove Novel?", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text("Permanently remove \"${album.title}\" and its imported chapters, BGM, SFX, and glossary from this device?", color = TextSecondary) },
+            text = { Text("Delete \"${album.title}\" and all its imported files?", color = TextSecondary) },
             confirmButton = {
                 Button(
                     onClick = {
-                        confirmDeleteAlbum = null
-                        showStoryPage = false
                         onDeleteAlbum(album)
+                        confirmDeleteAlbum = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MoodBattle, contentColor = Color.White)
                 ) { Text("Remove") }
@@ -1071,82 +410,523 @@ fun LibraryScreen(
     }
 }
 
+/**
+ * Clean Novel Detail & Episode List page:
+ * Minimal top bar with Search + Overflow menu (respecting Hide Glossary toggle),
+ * Hero banner, Continue + Next 3 mini-cards, Mood/Sort/Jump Ep bar, and episode list.
+ */
 @Composable
-private fun HomeQuickChip(
-    icon: ImageVector,
-    label: String,
-    badge: String?,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+fun NovelScreen(
+    state: PlayerUiState,
+    onBack: () -> Unit,
+    onSearchChange: (String) -> Unit,
+    onSelectChapter: (Chapter) -> Unit,
+    onMarkChapterCompleted: (Chapter) -> Unit,
+    onResetChapterProgress: (Chapter) -> Unit,
+    onSetSortOrder: (ChapterSortOrder) -> Unit,
+    onOpenGlossary: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenDetails: () -> Unit,
+    onUpdateAlbumZip: () -> Unit,
+    onResumeClick: () -> Unit
 ) {
-    Surface(
-        modifier = modifier.height(48.dp).clickable { onClick() },
-        shape = RoundedCornerShape(14.dp),
-        color = CardSurface,
-        border = BorderStroke(0.75.dp, GlassStroke)
+    val album = state.selectedAlbum
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var moodFilter by remember { mutableStateOf("all") }
+    var searchExpanded by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showJumpDialog by remember { mutableStateOf(false) }
+
+    val searchQuery = state.searchQuery.trim()
+    var debouncedSearch by remember { mutableStateOf(searchQuery) }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isEmpty()) debouncedSearch = ""
+        else {
+            delay(180L)
+            debouncedSearch = searchQuery
+        }
+    }
+
+    val filteredWithSnippets by produceState(
+        initialValue = emptyList<Pair<Chapter, String?>>(),
+        key1 = state.chapters,
+        key2 = debouncedSearch to moodFilter,
+        key3 = state.chapterProgress to state.chapterSortOrder
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        value = withContext(Dispatchers.Default) {
+            val q = debouncedSearch.trim()
+            val base = state.chapters.mapNotNull { ch ->
+                val moodOk = moodFilter == "all" || ch.dominantBgm.equals(moodFilter, ignoreCase = true)
+                if (!moodOk) return@mapNotNull null
+                if (q.isEmpty()) return@mapNotNull ch to null
+                val titleHit = ch.title.contains(q, ignoreCase = true) || ch.number.toString().contains(q)
+                if (titleHit) return@mapNotNull ch to null
+                val lineHit = ch.lines.firstOrNull { it.text.contains(q, ignoreCase = true) }?.text
+                if (lineHit != null) ch to lineHit else null
+            }
+            when (state.chapterSortOrder) {
+                ChapterSortOrder.NUMBER_ASC -> base.sortedBy { it.first.number }
+                ChapterSortOrder.NUMBER_DESC -> base.sortedByDescending { it.first.number }
+                ChapterSortOrder.UNFINISHED_FIRST -> base.sortedWith(
+                    compareBy<Pair<Chapter, String?>> { (ch, _) ->
+                        ch.lineCount > 0 && (state.chapterProgress[ch.id] ?: 0) >= ch.lineCount - 1
+                    }.thenBy { it.first.number }
+                )
+            }
+        }
+    }
+
+    val completedCount = remember(state.chapters, state.chapterProgress) {
+        state.chapters.count { ch -> ch.lineCount > 0 && (state.chapterProgress[ch.id] ?: 0) >= ch.lineCount - 1 }
+    }
+    val overallPct = if (state.chapters.isNotEmpty()) (completedCount.toFloat() / state.chapters.size.toFloat()).coerceIn(0f, 1f) else 0f
+    val totalRemainingChars = remember(state.chapters, state.chapterProgress) {
+        state.chapters.sumOf { ch ->
+            val saved = (state.chapterProgress[ch.id] ?: 0).coerceIn(0, ch.lineCount)
+            if (saved >= ch.lineCount - 1) 0 else ch.lines.drop(saved).sumOf { it.text.length }
+        }
+    }
+    val curChIdx = state.chapters.indexOfFirst { it.id == state.currentChapterId }
+    val continueAndNext = remember(state.chapters, curChIdx) {
+        if (state.chapters.size <= 1) emptyList()
+        else {
+            val start = curChIdx.coerceAtLeast(0)
+            state.chapters.drop(start).take(4)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
+        // Soft blurred header backdrop
+        if (album?.coverPath != null) {
+            AlbumCoverImage(
+                coverPath = album.coverPath,
+                contentDescription = null,
+                modifier = Modifier.fillMaxWidth().height(260.dp).blur(64.dp),
+                maxDimPx = 140
+            )
+            Box(
+                modifier = Modifier.fillMaxWidth().height(270.dp).background(
+                    Brush.verticalGradient(
+                        listOf(Color(0x55000000), Color(0xBB000000), ObsidianBg)
+                    )
+                )
+            )
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = if (state.currentChapter != null) 108.dp else 32.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp))
-            Text(label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            if (!badge.isNullOrBlank()) {
-                Surface(shape = RoundedCornerShape(50), color = AccentOrange.copy(alpha = 0.22f)) {
-                    Text(badge, color = AccentAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+            // Minimal Top Bar
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                    Text(
+                        text = album?.title ?: "Novel",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = {
+                        searchExpanded = !searchExpanded
+                        if (!searchExpanded) onSearchChange("")
+                    }) {
+                        Icon(Icons.Rounded.Search, contentDescription = "Search Episodes", tint = Color.White)
+                    }
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "More", tint = Color.White)
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                            modifier = Modifier.background(CardElevated)
+                        ) {
+                            if (!state.hideGlossaryForAlbum) {
+                                DropdownMenuItem(
+                                    text = { Text("Glossary", color = TextPrimary) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                                    onClick = { showOverflowMenu = false; onOpenGlossary() }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Bookmarks", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.Rounded.Bookmarks, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                                onClick = { showOverflowMenu = false; onOpenBookmarks() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Novel Details", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                                onClick = { showOverflowMenu = false; onOpenDetails() }
+                            )
+                            HorizontalDivider(color = GlassStroke)
+                            DropdownMenuItem(
+                                text = { Text("Update ZIP", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                                onClick = { showOverflowMenu = false; onUpdateAlbumZip() }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Expandable Search Bar
+            item {
+                AnimatedVisibility(visible = searchExpanded) {
+                    OutlinedTextField(
+                        value = state.searchQuery,
+                        onValueChange = onSearchChange,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(50.dp),
+                        singleLine = true,
+                        placeholder = { Text("Search episodes or script lines...", color = TextMuted, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = if (state.searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { onSearchChange("") }) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        } else null,
+                        shape = RoundedCornerShape(50),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AccentAmber.copy(alpha = 0.7f),
+                            unfocusedBorderColor = GlassStroke,
+                            focusedContainerColor = CardSurface,
+                            unfocusedContainerColor = CardSurface
+                        )
+                    )
+                }
+            }
+
+            // Clean Hero Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xCC14141A),
+                    border = BorderStroke(0.75.dp, GlassStroke),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AlbumCoverImage(
+                                coverPath = album?.coverPath,
+                                contentDescription = album?.title,
+                                modifier = Modifier.size(76.dp).clip(RoundedCornerShape(16.dp)),
+                                maxDimPx = 220
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                if (!album?.author.isNullOrBlank()) {
+                                    Text(album!!.author, color = AccentAmber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text(
+                                    text = "${state.chapters.size} episodes • ${(overallPct * 100f).roundToInt()}% done",
+                                    color = TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (totalRemainingChars > 0) "${formatDurationEstimate(totalRemainingChars, state.globalSpeed)} left" else "All caught up",
+                                    color = TextSecondary,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            Button(
+                                onClick = onResumeClick,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White),
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play",
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { overallPct },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)),
+                            color = AccentAmber,
+                            trackColor = Color(0x22FFFFFF)
+                        )
+                    }
+                }
+            }
+
+            // Continue + Next 3 mini-cards (only if > 1 chapter)
+            if (continueAndNext.isNotEmpty() && debouncedSearch.isBlank()) {
+                item {
+                    Column(modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)) {
+                        Text(
+                            "Up Next",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            continueAndNext.forEachIndexed { idx, ch ->
+                                val isCur = ch.id == state.currentChapterId
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isCur) AccentOrange.copy(alpha = 0.2f) else CardSurface,
+                                    border = BorderStroke(0.75.dp, if (isCur) AccentAmber.copy(alpha = 0.55f) else GlassStroke),
+                                    modifier = Modifier
+                                        .width(150.dp)
+                                        .clickable { onSelectChapter(ch) }
+                                ) {
+                                    Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            if (idx == 0 && isCur) "CONTINUE • EP ${ch.number}" else "EP ${ch.number}",
+                                            color = if (isCur) AccentAmber else TextMuted,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.6.sp
+                                        )
+                                        Text(
+                                            cleanChapterTitle(ch.title),
+                                            color = TextPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Filter + Sort + Jump Ep Bar
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (state.currentChapter != null) {
+                        AssistChip(
+                            onClick = {
+                                val targetIdx = filteredWithSnippets.indexOfFirst { it.first.id == state.currentChapterId }
+                                if (targetIdx >= 0) {
+                                    scope.launch { listState.animateScrollToItem(targetIdx + 4) }
+                                }
+                            },
+                            label = { Text("→ Ep ${state.currentChapter!!.number}", fontSize = 11.5.sp, color = AccentAmber) },
+                            leadingIcon = { Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(14.dp)) }
+                        )
+                    }
+                    AssistChip(
+                        onClick = { showJumpDialog = true },
+                        label = { Text("Jump Ep", fontSize = 11.5.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.Pin, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp)) }
+                    )
+                    AssistChip(
+                        onClick = {
+                            val vals = ChapterSortOrder.entries
+                            onSetSortOrder(vals[(vals.indexOf(state.chapterSortOrder) + 1) % vals.size])
+                        },
+                        label = { Text(state.chapterSortOrder.label, fontSize = 11.5.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp)) }
+                    )
+                    listOf("all", "calm", "tense", "battle", "sad", "mystery").forEach { mood ->
+                        FilterChip(
+                            selected = moodFilter == mood,
+                            onClick = { moodFilter = mood },
+                            label = { Text(mood.replaceFirstChar { it.uppercase() }, fontSize = 11.5.sp) }
+                        )
+                    }
+                }
+            }
+
+            if (filteredWithSnippets.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = CardSurface,
+                        border = BorderStroke(0.75.dp, GlassStroke),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("No matching episodes", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            if (moodFilter != "all" || state.searchQuery.isNotBlank()) {
+                                TextButton(onClick = {
+                                    moodFilter = "all"
+                                    onSearchChange("")
+                                }) {
+                                    Text("Clear filters", color = AccentAmber, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(filteredWithSnippets, key = { it.first.id }) { (ch, snippet) ->
+                    val savedLine = state.chapterProgress[ch.id] ?: 0
+                    val isDone = ch.lineCount > 0 && savedLine >= ch.lineCount - 1
+                    val isCurrent = ch.id == state.currentChapterId
+                    val pct = if (ch.lineCount > 0) (savedLine.toFloat() / (ch.lineCount - 1).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) else 0f
+                    var rowMenu by remember { mutableStateOf(false) }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isCurrent) CardElevated else Color.Transparent)
+                            .clickable { onSelectChapter(ch) }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 10.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        when {
+                                            isCurrent -> AccentOrange.copy(alpha = 0.25f)
+                                            isDone -> SuccessGreen.copy(alpha = 0.14f)
+                                            else -> CardSurface
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isDone && !isCurrent) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Done", tint = SuccessGreen, modifier = Modifier.size(18.dp))
+                                } else {
+                                    Text(
+                                        "${ch.number}",
+                                        color = if (isCurrent) AccentAmber else TextSecondary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = cleanChapterTitle(ch.title),
+                                    color = if (isCurrent) Color.White else if (isDone) TextSecondary else TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${ch.lineCount} lines • ${formatDurationEstimate(ch.totalChars, state.globalSpeed)} • ${ch.dominantBgm.uppercase()}" +
+                                        if (isDone) " • Done" else if (savedLine > 0) " • ${(pct * 100).roundToInt()}%" else "",
+                                    color = if (isCurrent) AccentAmber else TextMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                                if (!snippet.isNullOrBlank()) {
+                                    Text(
+                                        text = "“$snippet”",
+                                        color = AccentAmber.copy(alpha = 0.85f),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Box {
+                                IconButton(onClick = { rowMenu = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Episode actions", tint = TextMuted, modifier = Modifier.size(18.dp))
+                                }
+                                DropdownMenu(
+                                    expanded = rowMenu,
+                                    onDismissRequest = { rowMenu = false },
+                                    modifier = Modifier.background(CardElevated)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Mark Complete", color = TextPrimary) },
+                                        onClick = { rowMenu = false; onMarkChapterCompleted(ch) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Reset Progress", color = TextPrimary) },
+                                        onClick = { rowMenu = false; onResetChapterProgress(ch) }
+                                    )
+                                }
+                            }
+                        }
+                        if (savedLine > 0 && !isDone) {
+                            LinearProgressIndicator(
+                                progress = { pct },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(2.dp).clip(RoundedCornerShape(50)),
+                                color = if (isCurrent) AccentAmber else AccentOrange.copy(alpha = 0.7f),
+                                trackColor = Color(0x1EFFFFFF)
+                            )
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-@Composable
-private fun StoryActionPill(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.clickable { onClick() },
-        shape = RoundedCornerShape(50),
-        color = CardSurface,
-        border = BorderStroke(0.75.dp, GlassStroke)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(icon, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(15.dp))
-            Text(label, color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-        }
+    if (showJumpDialog && state.chapters.isNotEmpty()) {
+        var epInput by remember { mutableStateOf(state.currentChapter?.number?.toString() ?: "1") }
+        AlertDialog(
+            onDismissRequest = { showJumpDialog = false },
+            containerColor = DeepSurface,
+            title = { Text("Jump to Episode", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = epInput,
+                    onValueChange = { epInput = it.filter { c -> c.isDigit() } },
+                    label = { Text("Episode number") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = epInput.toIntOrNull()
+                        val ch = target?.let { num -> state.chapters.firstOrNull { it.number == num } }
+                        if (ch != null) onSelectChapter(ch)
+                        showJumpDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
+                ) { Text("Go") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showJumpDialog = false }) { Text("Cancel", color = TextSecondary) }
+            }
+        )
     }
 }
 
-@Composable
-private fun SectionHeader(title: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(title, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.2).sp)
-        if (actionLabel != null && onAction != null) {
-            Text(
-                actionLabel,
-                color = AccentAmber,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable { onAction() }.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-        }
-    }
-}
-
-private fun cleanTitle(raw: String): String {
+private fun cleanChapterTitle(raw: String): String {
     return raw.replace(Regex("""^(अध्याय|Ep|Episode|Chapter)\s*\d+\s*[:\-–—]?\s*""", RegexOption.IGNORE_CASE), "").ifBlank { raw }
 }
 
@@ -1166,32 +946,6 @@ private fun GlassCircleButton(
             Icon(icon, contentDescription = contentDescription, tint = TextPrimary, modifier = Modifier.size(19.dp))
         }
     }
-}
-
-@Composable
-private fun DetailRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text(label, color = TextMuted, fontSize = 13.sp, modifier = Modifier.width(108.dp))
-        Text(
-            text = value,
-            color = TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.End,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun MoodDot(mood: String) {
-    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(moodColorFor(mood)))
 }
 
 @Composable

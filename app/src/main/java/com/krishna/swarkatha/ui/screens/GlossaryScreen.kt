@@ -1,5 +1,6 @@
 package com.krishna.swarkatha.ui.screens
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,15 +39,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ToolsSheet(
+fun GlossaryScreen(
     state: PlayerUiState,
     initialTab: Int = 0,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onScanAlbum: () -> Unit,
     onFixAlbum: () -> Unit,
     onApplyGlossaryLiveChange: (Boolean) -> Unit,
+    onSpoilerSafeChange: (Boolean) -> Unit,
+    onHideEmptyCategoriesChange: (Boolean) -> Unit,
+    onTogglePinEntry: (String) -> Unit,
     onAddGlossaryRule: (find: String, replace: String) -> Unit,
     onUpdateGlossaryRule: (oldRule: GlossaryRule, find: String, replace: String) -> Unit,
     onRemoveGlossaryRule: (GlossaryRule) -> Unit,
@@ -63,13 +66,15 @@ fun ToolsSheet(
     onAddChaptersClick: () -> Unit,
     onCopyToast: (String) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
     // Lore / Glossary Viewer state
     var loreSearch by remember { mutableStateOf("") }
     var loreCategoryFilter by remember { mutableStateOf<GlossaryCategory?>(null) }
+    var pinnedOnly by remember { mutableStateOf(false) }
     var browseAllTerms by remember { mutableStateOf(false) }
     var sortOrder by remember { mutableStateOf(GlossarySortOrder.CATEGORY) }
     var compactView by remember { mutableStateOf(true) }
@@ -98,41 +103,119 @@ fun ToolsSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = DeepSurface,
-        contentColor = TextPrimary,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0x44FFFFFF)) }
+    fun shareExport(subject: String, text: String) {
+        if (text.isBlank()) {
+            onCopyToast("Nothing to export yet")
+            return
+        }
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(share, subject))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
     ) {
-        Column(
+        // Full-screen Top Bar
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.88f)
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Glossary & Studio", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                    Text(
-                        "${state.selectedAlbum?.title ?: "Active Novel"} • Per-Novel",
-                        color = AccentAmber,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Glossary",
+                    color = TextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
+                )
+                Text(
+                    "${state.selectedAlbum?.title ?: "Active Novel"} • Per-Novel",
+                    color = AccentAmber,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onImportGlossaryFileClick) {
+                Icon(Icons.Rounded.UploadFile, contentDescription = "Import Glossary JSON", tint = AccentAmber)
+            }
+            Box {
+                IconButton(onClick = { showOverflowMenu = true }) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "More options", tint = TextPrimary)
+                }
+                DropdownMenu(
+                    expanded = showOverflowMenu,
+                    onDismissRequest = { showOverflowMenu = false },
+                    modifier = Modifier.background(CardElevated)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Export JSON (Copy)", color = TextPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.DataObject, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            showOverflowMenu = false
+                            if (state.glossaryEntries.isEmpty()) onCopyToast("No glossary terms to export")
+                            else {
+                                clipboard.setText(AnnotatedString(ManifestTools.serializeGlossaryEntries(state.glossaryEntries)))
+                                onCopyToast("Copied ${state.glossaryEntries.size} terms as JSON")
+                            }
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Export TXT (Share)", color = TextPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            showOverflowMenu = false
+                            shareExport("${state.selectedAlbum?.title ?: "Novel"} Glossary (TXT)", ManifestTools.exportGlossaryAsTxt(state.glossaryEntries))
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Export CSV (Share)", color = TextPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.TableChart, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            showOverflowMenu = false
+                            shareExport("${state.selectedAlbum?.title ?: "Novel"} Glossary (CSV)", ManifestTools.exportGlossaryAsCsv(state.glossaryEntries))
+                        }
+                    )
+                    HorizontalDivider(color = GlassStroke)
+                    DropdownMenuItem(
+                        text = { Text(if (state.spoilerSafeGlossary) "Spoiler-Safe: ON" else "Spoiler-Safe: OFF", color = TextPrimary) },
+                        leadingIcon = { Icon(if (state.spoilerSafeGlossary) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onSpoilerSafeChange(!state.spoilerSafeGlossary)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (state.hideEmptyGlossaryCategories) "Hide 0-Term Categories: ON" else "Hide 0-Term Categories: OFF", color = TextPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.FilterList, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onHideEmptyCategoriesChange(!state.hideEmptyGlossaryCategories)
+                        }
                     )
                 }
-                IconButton(onClick = onImportGlossaryFileClick) {
-                    Icon(Icons.Rounded.UploadFile, contentDescription = "Import Glossary JSON", tint = AccentAmber)
-                }
             }
+        }
 
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             // Segmented Tab Row
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -145,7 +228,7 @@ fun ToolsSheet(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val tabs = listOf(
-                        "Glossary (${state.glossaryEntries.size})",
+                        "Lore (${state.glossaryEntries.size})",
                         "TTS Rules (${state.glossaryRules.size})",
                         "Audit"
                     )
@@ -157,13 +240,13 @@ fun ToolsSheet(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) AccentOrange else Color.Transparent)
                                 .clickable { selectedTab = idx }
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = label,
                                 color = if (active) Color.White else TextSecondary,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -177,17 +260,31 @@ fun ToolsSheet(
                 targetState = selectedTab,
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                label = "tools_tab"
+                label = "glossary_page_tab"
             ) { tab ->
                 when (tab) {
-                    0 -> LoreGlossaryTab(
+                    0 -> LoreGlossaryPageTab(
                         entries = state.glossaryEntries,
+                        pinnedIds = state.pinnedGlossaryIds,
+                        spoilerSafe = state.spoilerSafeGlossary,
+                        hideEmptyCategories = state.hideEmptyGlossaryCategories,
                         search = loreSearch,
                         onSearchChange = { loreSearch = it },
                         categoryFilter = loreCategoryFilter,
                         onCategoryChange = {
                             loreCategoryFilter = it
-                            if (it != null) browseAllTerms = true
+                            if (it != null) {
+                                pinnedOnly = false
+                                browseAllTerms = true
+                            }
+                        },
+                        pinnedOnly = pinnedOnly,
+                        onPinnedOnlyChange = {
+                            pinnedOnly = it
+                            if (it) {
+                                loreCategoryFilter = null
+                                browseAllTerms = true
+                            }
                         },
                         browseAll = browseAllTerms,
                         onBrowseAllChange = { browseAllTerms = it },
@@ -198,17 +295,10 @@ fun ToolsSheet(
                         },
                         compactView = compactView,
                         onToggleCompact = { compactView = !compactView },
+                        onTogglePin = onTogglePinEntry,
                         onAutoCategorize = onAutoCategorizeGlossary,
                         onAddClick = { showAddEntryDialog = true },
                         onImportClick = { showImportLoreDialog = true },
-                        onExportClick = {
-                            if (state.glossaryEntries.isEmpty()) {
-                                onCopyToast("No glossary terms to export")
-                            } else {
-                                clipboard.setText(AnnotatedString(ManifestTools.serializeGlossaryEntries(state.glossaryEntries)))
-                                onCopyToast("Copied ${state.glossaryEntries.size} terms as JSON")
-                            }
-                        },
                         onEditEntry = { editingEntry = it },
                         onDeleteEntry = onRemoveGlossaryEntry,
                         onFindInNovel = { entry -> launchMatchSearch(entry.term, entry.term, entry.alias) },
@@ -218,7 +308,7 @@ fun ToolsSheet(
                             else onCopyToast("Add a pronunciation or alias first")
                         }
                     )
-                    1 -> TtsRulesTab(
+                    1 -> TtsRulesPageTab(
                         rules = state.glossaryRules,
                         ruleHits = state.glossaryRuleHits,
                         applyLive = state.applyGlossaryLive,
@@ -228,17 +318,20 @@ fun ToolsSheet(
                         onAddClick = { showAddRuleDialog = true },
                         onEditRule = { editingRule = it },
                         onRemoveRule = onRemoveGlossaryRule,
-                        onResetDefaults = onResetGlossaryRules,
+                        onLoadSampleRules = onResetGlossaryRules,
                         onBulkImportClick = { showBulkRulesDialog = true },
                         onExportClick = {
-                            clipboard.setText(AnnotatedString(ManifestTools.exportRulesText(state.glossaryRules)))
-                            onCopyToast("Copied ${state.glossaryRules.size} rules to clipboard")
+                            if (state.glossaryRules.isEmpty()) onCopyToast("No TTS rules to copy")
+                            else {
+                                clipboard.setText(AnnotatedString(ManifestTools.exportRulesText(state.glossaryRules)))
+                                onCopyToast("Copied ${state.glossaryRules.size} rules to clipboard")
+                            }
                         },
                         onPreviewMatches = { rule ->
                             launchMatchSearch("${rule.find} → ${rule.replace}", rule.find, "")
                         }
                     )
-                    else -> AuditFixTab(
+                    else -> AuditFixPageTab(
                         state = state,
                         onScanAlbum = onScanAlbum,
                         onFixAlbum = onFixAlbum,
@@ -464,7 +557,7 @@ fun ToolsSheet(
                     }
                     else -> {
                         LazyColumn(
-                            modifier = Modifier.heightIn(max = 320.dp),
+                            modifier = Modifier.heightIn(max = 360.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             itemsIndexed(activeMatches, key = { idx, m -> "${m.chapterId}_${m.lineIndex}_$idx" }) { _, m ->
@@ -474,7 +567,6 @@ fun ToolsSheet(
                                         .clickable {
                                             onJumpToMatch(m.chapterId, m.lineIndex)
                                             activeMatchTitle = null
-                                            onDismiss()
                                         },
                                     shape = RoundedCornerShape(12.dp),
                                     color = CardSurface
@@ -497,27 +589,35 @@ fun ToolsSheet(
 }
 
 @Composable
-private fun LoreGlossaryTab(
+private fun LoreGlossaryPageTab(
     entries: List<GlossaryEntry>,
+    pinnedIds: Set<String>,
+    spoilerSafe: Boolean,
+    hideEmptyCategories: Boolean,
     search: String,
     onSearchChange: (String) -> Unit,
     categoryFilter: GlossaryCategory?,
     onCategoryChange: (GlossaryCategory?) -> Unit,
+    pinnedOnly: Boolean,
+    onPinnedOnlyChange: (Boolean) -> Unit,
     browseAll: Boolean,
     onBrowseAllChange: (Boolean) -> Unit,
     sortOrder: GlossarySortOrder,
     onCycleSort: () -> Unit,
     compactView: Boolean,
     onToggleCompact: () -> Unit,
+    onTogglePin: (String) -> Unit,
     onAutoCategorize: () -> Unit,
     onAddClick: () -> Unit,
     onImportClick: () -> Unit,
-    onExportClick: () -> Unit,
     onEditEntry: (GlossaryEntry) -> Unit,
     onDeleteEntry: (GlossaryEntry) -> Unit,
     onFindInNovel: (GlossaryEntry) -> Unit,
     onAddToTtsRules: (GlossaryEntry) -> Unit
 ) {
+    // Per-card spoiler reveal state (resets cleanly if spoiler-safe toggled off/on)
+    val revealedIds = remember(spoilerSafe) { mutableStateMapOf<String, Boolean>() }
+
     // Compute category counts off the UI thread once per entries change
     val categoryCounts by produceState(initialValue = emptyMap<GlossaryCategory, Int>(), key1 = entries) {
         value = withContext(Dispatchers.Default) {
@@ -526,6 +626,8 @@ private fun LoreGlossaryTab(
             counts
         }
     }
+
+    val pinnedCount = remember(entries, pinnedIds) { entries.count { pinnedIds.contains(it.id) } }
 
     // Debounced async filtering + sorting — keeps typing silky smooth even with 5,000+ terms
     var debouncedQuery by remember { mutableStateOf(search) }
@@ -537,32 +639,37 @@ private fun LoreGlossaryTab(
         }
     }
 
-    var pageLimit by remember(debouncedQuery, categoryFilter, sortOrder) { mutableIntStateOf(80) }
+    var pageLimit by remember(debouncedQuery, categoryFilter, sortOrder, pinnedOnly) { mutableIntStateOf(80) }
 
     val filtered by produceState(
         initialValue = emptyList<GlossaryEntry>(),
-        key1 = entries, key2 = debouncedQuery, key3 = categoryFilter to sortOrder
+        key1 = entries,
+        key2 = debouncedQuery,
+        key3 = Triple(categoryFilter, sortOrder, pinnedOnly to pinnedIds)
     ) {
         value = withContext(Dispatchers.Default) {
             val q = debouncedQuery.trim()
             val matched = entries.filter { e ->
+                val pinOk = !pinnedOnly || pinnedIds.contains(e.id)
                 val catOk = categoryFilter == null || e.category == categoryFilter
                 val qOk = q.isEmpty() ||
                     e.term.contains(q, ignoreCase = true) ||
                     e.alias.contains(q, ignoreCase = true) ||
                     e.description.contains(q, ignoreCase = true) ||
                     e.pronunciation.contains(q, ignoreCase = true)
-                catOk && qOk
+                pinOk && catOk && qOk
             }
-            when (sortOrder) {
+            val sorted = when (sortOrder) {
                 GlossarySortOrder.AZ -> matched.sortedBy { it.term.lowercase() }
                 GlossarySortOrder.CATEGORY -> matched.sortedWith(compareBy({ it.category.ordinal }, { it.term.lowercase() }))
                 GlossarySortOrder.RECENT -> matched
             }
+            if (pinnedOnly || pinnedIds.isEmpty()) sorted
+            else sorted.sortedByDescending { pinnedIds.contains(it.id) }
         }
     }
 
-    val showCategoryHome = !browseAll && categoryFilter == null && search.isBlank() && entries.isNotEmpty()
+    val showCategoryHome = !browseAll && !pinnedOnly && categoryFilter == null && search.isBlank() && entries.isNotEmpty()
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
@@ -589,69 +696,99 @@ private fun LoreGlossaryTab(
         )
 
         // Action row
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = onAddClick,
-                modifier = Modifier.weight(1f).height(38.dp),
+                modifier = Modifier.weight(1f).height(40.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White),
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Add", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Text("Add Term", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
             FilledTonalButton(
                 onClick = onAutoCategorize,
-                modifier = Modifier.weight(1.25f).height(38.dp),
+                modifier = Modifier.weight(1.1f).height(40.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = CardElevated, contentColor = AccentAmber),
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
-                Icon(Icons.Rounded.Category, contentDescription = null, modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.Category, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Auto-Sort", fontSize = 11.5.sp)
+                Text("Auto-Sort", fontSize = 12.sp)
             }
             IconButton(
                 onClick = onImportClick,
-                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(CardSurface)
+                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(CardSurface)
             ) {
                 Icon(Icons.Rounded.FileUpload, contentDescription = "Import JSON", tint = AccentAmber, modifier = Modifier.size(18.dp))
-            }
-            IconButton(
-                onClick = onExportClick,
-                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(CardSurface)
-            ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy JSON", tint = TextSecondary, modifier = Modifier.size(17.dp))
             }
         }
 
         if (entries.isEmpty()) {
-            Surface(shape = RoundedCornerShape(16.dp), color = CardSurface, modifier = Modifier.fillMaxWidth()) {
+            Surface(shape = RoundedCornerShape(18.dp), color = CardSurface, border = BorderStroke(0.75.dp, GlassStroke), modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = AccentAmber.copy(alpha = 0.7f), modifier = Modifier.size(34.dp))
-                    Text("No glossary entries yet", fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = AccentAmber.copy(alpha = 0.7f), modifier = Modifier.size(38.dp))
+                    Text("No glossary entries for this novel", fontWeight = FontWeight.Bold, color = TextPrimary)
                     Text(
-                        "Add characters, cultivation ranks, places, items, and lore notes for this novel — or bundle a glossary.json inside its .zip pack.",
+                        "Each novel keeps its own isolated glossary. Add terms manually, paste JSON, or include glossary.json inside the novel's .zip pack.",
                         color = TextSecondary,
-                        fontSize = 12.sp
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp
                     )
                 }
             }
         } else if (showCategoryHome) {
-            // Fast, clean per-novel Category Dashboard (great for 2,000+ terms!)
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (pinnedCount > 0) {
+                    item {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable { onPinnedOnlyChange(true) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = AccentOrange.copy(alpha = 0.16f),
+                            border = BorderStroke(0.75.dp, AccentAmber.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(AccentOrange.copy(alpha = 0.25f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.PushPin, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(19.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Pinned Terms", color = TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("$pinnedCount bookmarked term${if (pinnedCount == 1) "" else "s"} for quick lookup", color = AccentAmber, fontSize = 11.5.sp)
+                                }
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AccentAmber)
+                            }
+                        }
+                    }
+                }
                 item {
-                    val cats = GlossaryCategory.entries
+                    val visibleCats = if (hideEmptyCategories) {
+                        val nonEmpty = GlossaryCategory.entries.filter { (categoryCounts[it] ?: 0) > 0 }
+                        nonEmpty.ifEmpty { GlossaryCategory.entries }
+                    } else GlossaryCategory.entries
+
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        cats.chunked(2).forEach { pair ->
+                        visibleCats.chunked(2).forEach { pair ->
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 pair.forEach { cat ->
                                     val count = categoryCounts[cat] ?: 0
@@ -681,6 +818,9 @@ private fun LoreGlossaryTab(
                                             Text("$count term${if (count == 1) "" else "s"}", color = if (count > 0) color else TextMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
@@ -720,6 +860,7 @@ private fun LoreGlossaryTab(
                     border = BorderStroke(0.5.dp, GlassStroke),
                     modifier = Modifier.clickable {
                         onCategoryChange(null)
+                        onPinnedOnlyChange(false)
                         onBrowseAllChange(false)
                         onSearchChange("")
                     }
@@ -737,7 +878,7 @@ private fun LoreGlossaryTab(
                 Text(
                     "⇄ ${sortOrder.label}",
                     color = AccentAmber,
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clickable { onCycleSort() }.padding(horizontal = 6.dp, vertical = 4.dp)
                 )
@@ -756,16 +897,26 @@ private fun LoreGlossaryTab(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChip(
-                    selected = categoryFilter == null,
-                    onClick = { onCategoryChange(null) },
+                    selected = !pinnedOnly && categoryFilter == null,
+                    onClick = { onPinnedOnlyChange(false); onCategoryChange(null) },
                     label = { Text("All (${entries.size})", fontSize = 11.sp) }
                 )
+                if (pinnedCount > 0 || pinnedOnly) {
+                    FilterChip(
+                        selected = pinnedOnly,
+                        onClick = { onPinnedOnlyChange(!pinnedOnly) },
+                        label = { Text("Pinned ($pinnedCount)", fontSize = 11.sp) }
+                    )
+                }
                 GlossaryCategory.entries.forEach { cat ->
                     val cnt = categoryCounts[cat] ?: 0
                     if (cnt > 0 || categoryFilter == cat) {
                         FilterChip(
-                            selected = categoryFilter == cat,
-                            onClick = { onCategoryChange(if (categoryFilter == cat) null else cat) },
+                            selected = !pinnedOnly && categoryFilter == cat,
+                            onClick = {
+                                onPinnedOnlyChange(false)
+                                onCategoryChange(if (categoryFilter == cat) null else cat)
+                            },
                             label = { Text("${cat.label} ($cnt)", fontSize = 11.sp) }
                         )
                     }
@@ -780,19 +931,22 @@ private fun LoreGlossaryTab(
                 val visibleSlice = filtered.take(pageLimit)
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     itemsIndexed(visibleSlice, key = { idx, e -> "${e.id}_$idx" }) { _, entry ->
                         val badgeColor = glossaryCategoryColor(entry.category)
+                        val isPinned = pinnedIds.contains(entry.id)
+                        val isRevealed = !spoilerSafe || revealedIds[entry.id] == true
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = CardSurface,
-                            border = BorderStroke(0.75.dp, GlassStroke),
+                            border = BorderStroke(0.75.dp, if (isPinned) AccentAmber.copy(alpha = 0.45f) else GlassStroke),
                             modifier = Modifier.fillMaxWidth().clickable { onEditEntry(entry) }
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = if (compactView) 9.dp else 13.dp),
-                                verticalArrangement = Arrangement.spacedBy(if (compactView) 3.dp else 6.dp)
+                                verticalArrangement = Arrangement.spacedBy(if (compactView) 4.dp else 6.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -818,12 +972,20 @@ private fun LoreGlossaryTab(
                                         }
                                         Text(entry.term, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Row {
-                                        IconButton(onClick = { onFindInNovel(entry) }, modifier = Modifier.size(26.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { onTogglePin(entry.id) }, modifier = Modifier.size(28.dp)) {
+                                            Icon(
+                                                if (isPinned) Icons.Rounded.PushPin else Icons.Rounded.PushPin,
+                                                contentDescription = if (isPinned) "Unpin" else "Pin",
+                                                tint = if (isPinned) AccentAmber else TextMuted.copy(alpha = 0.6f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        IconButton(onClick = { onFindInNovel(entry) }, modifier = Modifier.size(28.dp)) {
                                             Icon(Icons.Rounded.TravelExplore, contentDescription = "Find in novel", tint = AccentAmber, modifier = Modifier.size(16.dp))
                                         }
-                                        IconButton(onClick = { onDeleteEntry(entry) }, modifier = Modifier.size(26.dp)) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = TextMuted, modifier = Modifier.size(15.dp))
+                                        IconButton(onClick = { onDeleteEntry(entry) }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = TextMuted, modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }
@@ -834,7 +996,32 @@ private fun LoreGlossaryTab(
                                     Text("TTS: ${entry.pronunciation}", color = MoodCalm, fontSize = 11.5.sp)
                                 }
                                 if (entry.description.isNotBlank()) {
-                                    Text(entry.description, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp, maxLines = if (compactView) 2 else 6, overflow = TextOverflow.Ellipsis)
+                                    if (isRevealed) {
+                                        Text(
+                                            entry.description,
+                                            color = TextSecondary,
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp,
+                                            maxLines = if (compactView) 2 else 6,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = CardElevated,
+                                            border = BorderStroke(0.5.dp, GlassStroke),
+                                            modifier = Modifier.clickable { revealedIds[entry.id] = true }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(13.dp))
+                                                Text("Spoiler hidden — tap to reveal", color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                            }
+                                        }
+                                    }
                                 }
                                 if (!compactView && (entry.pronunciation.isNotBlank() || entry.alias.isNotBlank())) {
                                     AssistChip(
@@ -866,7 +1053,7 @@ private fun LoreGlossaryTab(
 }
 
 @Composable
-private fun TtsRulesTab(
+private fun TtsRulesPageTab(
     rules: List<GlossaryRule>,
     ruleHits: Map<String, Int>,
     applyLive: Boolean,
@@ -876,7 +1063,7 @@ private fun TtsRulesTab(
     onAddClick: () -> Unit,
     onEditRule: (GlossaryRule) -> Unit,
     onRemoveRule: (GlossaryRule) -> Unit,
-    onResetDefaults: () -> Unit,
+    onLoadSampleRules: () -> Unit,
     onBulkImportClick: () -> Unit,
     onExportClick: () -> Unit,
     onPreviewMatches: (GlossaryRule) -> Unit
@@ -899,7 +1086,7 @@ private fun TtsRulesTab(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("Live TTS Replacement (Per Novel)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextPrimary)
+                    Text("Live TTS Replacement", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextPrimary)
                     Text("Applies only to this novel during playback without altering chapter JSON.", fontSize = 11.sp, color = TextSecondary)
                 }
                 Switch(checked = applyLive, onCheckedChange = onApplyLiveChange)
@@ -949,21 +1136,30 @@ private fun TtsRulesTab(
             ) {
                 Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Rules", tint = TextSecondary, modifier = Modifier.size(18.dp))
             }
-            IconButton(
-                onClick = onResetDefaults,
-                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(CardSurface)
-            ) {
-                Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset Defaults", tint = TextSecondary, modifier = Modifier.size(18.dp))
-            }
         }
 
-        if (filtered.isEmpty()) {
+        if (rules.isEmpty()) {
+            Surface(shape = RoundedCornerShape(16.dp), color = CardSurface, border = BorderStroke(0.75.dp, GlassStroke), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("No TTS rules for this novel yet", color = TextPrimary, fontWeight = FontWeight.Bold)
+                    Text("Rules stay strictly scoped per novel so names never leak across books.", color = TextSecondary, fontSize = 12.sp)
+                    OutlinedButton(
+                        onClick = onLoadSampleRules,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.5f))
+                    ) {
+                        Text("Load Sample Hindi Rules", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        } else if (filtered.isEmpty()) {
             Surface(shape = RoundedCornerShape(14.dp), color = CardSurface, modifier = Modifier.fillMaxWidth()) {
                 Text("No rules match your filter.", color = TextMuted, fontSize = 12.5.sp, modifier = Modifier.padding(18.dp))
             }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 itemsIndexed(filtered, key = { idx, r -> "${r.find}_${r.replace}_$idx" }) { _, rule ->
@@ -996,20 +1192,30 @@ private fun TtsRulesTab(
                         }
                     }
                 }
+                item {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = onLoadSampleRules) {
+                            Text("Load Sample Hindi Rules", color = TextMuted, fontSize = 11.5.sp)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AuditFixTab(
+private fun AuditFixPageTab(
     state: PlayerUiState,
     onScanAlbum: () -> Unit,
     onFixAlbum: () -> Unit,
     onAddChaptersClick: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1040,14 +1246,14 @@ private fun AuditFixTab(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Scanned ${rep.chaptersScanned} chapter(s)", fontWeight = FontWeight.Bold, color = AccentAmber, fontSize = 14.sp)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AuditStatChip("Empty Segs", rep.emptySegments, Modifier.weight(1f))
-                        AuditStatChip("Untagged", rep.untaggedDialogueLines, Modifier.weight(1f))
+                        AuditPageStatChip("Empty Segs", rep.emptySegments, Modifier.weight(1f))
+                        AuditPageStatChip("Untagged", rep.untaggedDialogueLines, Modifier.weight(1f))
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AuditStatChip("Missing BGM", rep.missingBgmFields, Modifier.weight(1f))
-                        AuditStatChip("Stray CJK", rep.strayCjkChars, Modifier.weight(1f))
+                        AuditPageStatChip("Missing BGM", rep.missingBgmFields, Modifier.weight(1f))
+                        AuditPageStatChip("Stray CJK", rep.strayCjkChars, Modifier.weight(1f))
                     }
-                    AuditStatChip("Glossary Rule Hits", rep.glossaryHits, Modifier.fillMaxWidth())
+                    AuditPageStatChip("Glossary Rule Hits", rep.glossaryHits, Modifier.fillMaxWidth())
                     rep.lastFixSummary?.let {
                         Surface(shape = RoundedCornerShape(10.dp), color = SuccessGreen.copy(alpha = 0.14f)) {
                             Text(it, color = SuccessGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(10.dp))
@@ -1061,8 +1267,14 @@ private fun AuditFixTab(
                     }
                 }
             }
-        } ?: Surface(shape = RoundedCornerShape(16.dp), color = CardSurface, modifier = Modifier.fillMaxWidth()) {
-            Text("Tap Scan Chapters to check for empty segments, untagged dialogue, missing BGM moods, CJK leftovers, and glossary hits.", color = TextSecondary, fontSize = 12.5.sp, modifier = Modifier.padding(16.dp))
+        } ?: Surface(shape = RoundedCornerShape(16.dp), color = CardSurface, border = BorderStroke(0.75.dp, GlassStroke), modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Tap Scan Chapters to check for empty segments, untagged dialogue, missing BGM moods, CJK leftovers, and TTS rule hits.",
+                color = TextSecondary,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(16.dp)
+            )
         }
 
         Surface(shape = RoundedCornerShape(16.dp), color = CardSurface, border = BorderStroke(0.75.dp, GlassStroke), modifier = Modifier.fillMaxWidth()) {
@@ -1093,7 +1305,7 @@ private fun AuditFixTab(
 }
 
 @Composable
-private fun AuditStatChip(label: String, count: Int, modifier: Modifier = Modifier) {
+private fun AuditPageStatChip(label: String, count: Int, modifier: Modifier = Modifier) {
     val color = if (count == 0) SuccessGreen else MoodBattle
     Surface(
         modifier = modifier,
@@ -1112,7 +1324,7 @@ private fun AuditStatChip(label: String, count: Int, modifier: Modifier = Modifi
     }
 }
 
-private fun glossaryCategoryColor(cat: GlossaryCategory): Color = when (cat) {
+fun glossaryCategoryColor(cat: GlossaryCategory): Color = when (cat) {
     GlossaryCategory.CHARACTER -> CatCharacter
     GlossaryCategory.PLACE -> CatPlace
     GlossaryCategory.CULTIVATION -> CatCultivation
@@ -1121,7 +1333,7 @@ private fun glossaryCategoryColor(cat: GlossaryCategory): Color = when (cat) {
     GlossaryCategory.OTHER -> CatOther
 }
 
-private fun glossaryCategoryIcon(cat: GlossaryCategory): ImageVector = when (cat) {
+fun glossaryCategoryIcon(cat: GlossaryCategory): ImageVector = when (cat) {
     GlossaryCategory.CHARACTER -> Icons.Rounded.Person
     GlossaryCategory.PLACE -> Icons.Rounded.Place
     GlossaryCategory.CULTIVATION -> Icons.Rounded.AutoAwesome

@@ -30,8 +30,8 @@ android {
         applicationId = "com.krishna.swarkatha"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "17.0.0"
+        versionCode = 18
+        versionName = "18.0.0"
 
         vectorDrawables {
             useSupportLibrary = true

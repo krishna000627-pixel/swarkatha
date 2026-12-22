@@ -227,6 +227,27 @@ object ManifestTools {
         return arr.toString(2)
     }
 
+    fun exportGlossaryAsTxt(entries: List<GlossaryEntry>): String {
+        return entries.joinToString("\n\n") { e ->
+            buildString {
+                append("[${e.category.label}] ${e.term}")
+                if (e.alias.isNotBlank()) append(" (${e.alias})")
+                if (e.pronunciation.isNotBlank()) append("\nTTS: ${e.pronunciation}")
+                if (e.description.isNotBlank()) append("\n${e.description}")
+            }
+        }
+    }
+
+    fun exportGlossaryAsCsv(entries: List<GlossaryEntry>): String {
+        fun esc(s: String): String = "\"" + s.replace("\"", "\"\"").replace("\n", " ") + "\""
+        val header = "category,term,alias,pronunciation,description"
+        val rows = entries.joinToString("\n") { e ->
+            listOf(e.category.name.lowercase(), e.term, e.alias, e.pronunciation, e.description)
+                .joinToString(",") { esc(it) }
+        }
+        return "$header\n$rows"
+    }
+
     fun parseBulkRules(raw: String): List<GlossaryRule> {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return emptyList()

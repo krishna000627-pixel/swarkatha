@@ -6,9 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,83 +29,91 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BookmarksSheet(
+fun BookmarksScreen(
     state: PlayerUiState,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onJumpToBookmark: (BookmarkItem) -> Unit,
     onRemoveBookmark: (BookmarkItem) -> Unit,
     onUpdateNote: (bookmarkId: String, note: String) -> Unit,
     onClearNovelBookmarks: (albumId: String) -> Unit
 ) {
     val context = LocalContext.current
-    var scopeCurrentNovel by remember { mutableStateOf(true) }
+    var scopeCurrentNovel by remember { mutableStateOf(state.selectedAlbumId != null) }
     var search by remember { mutableStateOf("") }
     var editingBookmark by remember { mutableStateOf<BookmarkItem?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
 
     val activeAlbumId = state.selectedAlbumId
-    val filtered = state.bookmarks.filter { bm ->
-        val bAlbum = bm.albumId.ifBlank { bm.chapterId.substringBefore("__", "") }
-        val inScope = !scopeCurrentNovel || activeAlbumId == null || bAlbum == activeAlbumId
+    val filtered = remember(state.bookmarks, scopeCurrentNovel, activeAlbumId, search) {
         val q = search.trim()
-        val matchesQuery = q.isEmpty() ||
-            bm.text.contains(q, ignoreCase = true) ||
-            bm.note.contains(q, ignoreCase = true) ||
-            bm.chapterTitle.contains(q, ignoreCase = true) ||
-            bm.chapterNumber.toString().contains(q)
-        inScope && matchesQuery
+        state.bookmarks.filter { bm ->
+            val bAlbum = bm.albumId.ifBlank { bm.chapterId.substringBefore("__", "") }
+            val inScope = !scopeCurrentNovel || activeAlbumId == null || bAlbum == activeAlbumId
+            val matchesQuery = q.isEmpty() ||
+                bm.text.contains(q, ignoreCase = true) ||
+                bm.note.contains(q, ignoreCase = true) ||
+                bm.chapterTitle.contains(q, ignoreCase = true) ||
+                bm.chapterNumber.toString().contains(q)
+            inScope && matchesQuery
+        }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = DeepSurface,
-        contentColor = TextPrimary,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0x44FFFFFF)) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Bookmarks", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                    Text("${filtered.size} saved line${if (filtered.size == 1) "" else "s"}", color = TextSecondary, fontSize = 12.sp)
-                }
-                if (filtered.isNotEmpty()) {
-                    IconButton(
-                        onClick = {
-                            val exportText = filtered.joinToString("\n\n") { bm ->
-                                val noteLine = if (bm.note.isNotBlank()) "\nNote: ${bm.note}" else ""
-                                "Ep ${bm.chapterNumber} • Line ${bm.lineIndex + 1} [${bm.roleCode}]\n${bm.text}$noteLine"
-                            }
-                            val share = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "SwarKatha Bookmarks")
-                                putExtra(Intent.EXTRA_TEXT, exportText)
-                            }
-                            context.startActivity(Intent.createChooser(share, "Share Bookmarks"))
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Bookmarks", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    "${filtered.size} saved line${if (filtered.size == 1) "" else "s"}",
+                    color = AccentAmber,
+                    fontSize = 11.5.sp
+                )
+            }
+            if (filtered.isNotEmpty()) {
+                IconButton(
+                    onClick = {
+                        val exportText = filtered.joinToString("\n\n") { bm ->
+                            val noteLine = if (bm.note.isNotBlank()) "\nNote: ${bm.note}" else ""
+                            "Ep ${bm.chapterNumber} • Line ${bm.lineIndex + 1} [${bm.roleCode}]\n${bm.text}$noteLine"
                         }
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Share Bookmarks", tint = AccentAmber)
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "SwarKatha Bookmarks")
+                            putExtra(Intent.EXTRA_TEXT, exportText)
+                        }
+                        context.startActivity(Intent.createChooser(share, "Share Bookmarks"))
                     }
-                    if (activeAlbumId != null && scopeCurrentNovel) {
-                        IconButton(onClick = { confirmClear = true }) {
-                            Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear Novel Bookmarks", tint = MoodBattle)
-                        }
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Share Bookmarks", tint = AccentAmber)
+                }
+                if (activeAlbumId != null && scopeCurrentNovel) {
+                    IconButton(onClick = { confirmClear = true }) {
+                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear Novel Bookmarks", tint = MoodBattle)
                     }
                 }
             }
+        }
 
-            // Scope filter chips
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = scopeCurrentNovel,
@@ -118,7 +127,6 @@ fun BookmarksSheet(
                 )
             }
 
-            // Search input
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
@@ -144,8 +152,9 @@ fun BookmarksSheet(
 
             if (filtered.isEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = CardSurface,
+                    border = BorderStroke(0.75.dp, GlassStroke),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -153,21 +162,23 @@ fun BookmarksSheet(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.BookmarkBorder, contentDescription = null, tint = TextMuted, modifier = Modifier.size(34.dp))
+                        Icon(Icons.Rounded.BookmarkBorder, contentDescription = null, tint = TextMuted, modifier = Modifier.size(36.dp))
                         Text("No bookmarks yet", fontWeight = FontWeight.Bold, color = TextPrimary)
                         Text(
                             "Tap the bookmark icon inside the Player or next to any line in Script mode to save favorite moments.",
                             color = TextSecondary,
-                            fontSize = 12.5.sp
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp
                         )
                     }
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.heightIn(max = 420.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(filtered, key = { it.id }) { bm ->
+                    itemsIndexed(filtered, key = { idx, bm -> "${bm.id}_$idx" }) { _, bm ->
                         val roleColor = when (bm.roleCode.uppercase()) {
                             "M" -> MaleColor
                             "F" -> FemaleColor
@@ -179,10 +190,7 @@ fun BookmarksSheet(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    onJumpToBookmark(bm)
-                                    onDismiss()
-                                },
+                                .clickable { onJumpToBookmark(bm) },
                             shape = RoundedCornerShape(16.dp),
                             color = CardSurface,
                             border = BorderStroke(0.75.dp, GlassStroke)
@@ -226,10 +234,10 @@ fun BookmarksSheet(
                                         }
                                     }
                                     Row {
-                                        IconButton(onClick = { editingBookmark = bm }, modifier = Modifier.size(28.dp)) {
+                                        IconButton(onClick = { editingBookmark = bm }, modifier = Modifier.size(30.dp)) {
                                             Icon(Icons.Rounded.EditNote, contentDescription = "Edit Note", tint = TextSecondary, modifier = Modifier.size(18.dp))
                                         }
-                                        IconButton(onClick = { onRemoveBookmark(bm) }, modifier = Modifier.size(28.dp)) {
+                                        IconButton(onClick = { onRemoveBookmark(bm) }, modifier = Modifier.size(30.dp)) {
                                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = TextMuted, modifier = Modifier.size(17.dp))
                                         }
                                     }
@@ -240,7 +248,7 @@ fun BookmarksSheet(
                                     color = TextPrimary,
                                     fontSize = 13.5.sp,
                                     lineHeight = 19.sp,
-                                    maxLines = 3,
+                                    maxLines = 4,
                                     overflow = TextOverflow.Ellipsis
                                 )
 
