@@ -74,6 +74,120 @@ class ManifestRepository(private val context: Context) {
         }
     }
 
+    private fun cacheCharacterCount(dir: File, count: Int) {
+        runCatching {
+            val metaFile = File(dir, "album.json")
+            val obj = if (metaFile.exists()) JSONObject(metaFile.readText(Charsets.UTF_8)) else JSONObject()
+            obj.put("characterCount", count)
+            metaFile.writeText(obj.toString(2), Charsets.UTF_8)
+        }
+    }
+
+    fun loadCharacters(albumId: String): List<CharacterProfile> {
+        val dir = File(albumsRoot, albumId)
+        val charDir = File(dir, "characters")
+        val jsonFile = File(dir, "characters.json")
+        val imageFiles = if (charDir.exists()) {
+            charDir.listFiles()
+                ?.filter { it.isFile && it.extension.lowercase() in IMAGE_EXTS }
+                ?.sortedBy { it.name.lowercase() }
+                .orEmpty()
+        } else emptyList()
+
+        val imagesByName = imageFiles.associateBy { it.name.lowercase() }
+        val imagesByStem = imageFiles.associateBy { sanitizeId(it.nameWithoutExtension) }
+        val matchedFiles = HashSet<String>()
+
+        val parsed = if (jsonFile.exists()) {
+            runCatching { ManifestTools.parseCharactersJson(jsonFile.readText(Charsets.UTF_8)) }
+                .getOrDefault(emptyList())
+        } else emptyList()
+
+        val resolved = parsed.map { c ->
+            val explicitName = c.imageFile.substringAfterLast('/').substringAfterLast('\\')
+            val hit = explicitName.takeIf { it.isNotBlank() }?.let { raw ->
+                imagesByName[raw.lowercase()]
+                    ?: imagesByName[sanitizeFileName(raw).lowercase()]
+                    ?: imagesByStem[sanitizeId(raw.substringBeforeLast('.'))]
+            } ?: imagesByStem[sanitizeId(c.name)]
+                ?: c.alias.takeIf { it.isNotBlank() }?.let { imagesByStem[sanitizeId(it)] }
+
+            if (hit != null) {
+                matchedFiles.add(hit.name.lowercase())
+                c.copy(imagePath = hit.absolutePath, imageFile = c.imageFile.ifBlank { hit.name })
+            } else c
+        }.toMutableList()
+
+        // Also surface orphan portrait images inside characters/ even when characters.json is absent!
+        imageFiles.forEach { file ->
+            if (!matchedFiles.contains(file.name.lowercase())) {
+                val displayName = file.nameWithoutExtension
+                    .replace(Regex("[_\\-]+"), " ")
+                    .trim()
+                    .split(Regex("\\s+"))
+                    .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                    .ifBlank { file.nameWithoutExtension }
+                resolved.add(
+                    CharacterProfile(
+                        id = "c_img_${sanitizeId(file.nameWithoutExtension)}",
+                        name = displayName,
+                        imageFile = file.name,
+                        imagePath = file.absolutePath
+                    )
+                )
+            }
+        }
+
+        return resolved
+    }
+
+    fun saveCharacters(albumId: String, characters: List<CharacterProfile>) {
+        val dir = File(albumsRoot, albumId).apply { mkdirs() }
+        runCatching {
+            File(dir, "characters.json").writeText(ManifestTools.serializeCharacters(characters), Charsets.UTF_8)
+            cacheCharacterCount(dir, loadCharacters(albumId).size)
+        }
+    }
+
+    fun importCharactersFromUris(albumId: String, uris: List<Uri>): Int {
+        if (uris.isEmpty()) return 0
+        val dir = File(albumsRoot, albumId).apply { mkdirs() }
+        val charDir = File(dir, "characters").apply { mkdirs() }
+        var added = 0
+        for (uri in uris) {
+            val rawName = queryDisplayName(uri) ?: continue
+            val lower = rawName.lowercase()
+            val safeName = sanitizeFileName(rawName)
+            runCatching {
+                when {
+                    lower.endsWith(".zip") -> {
+                        val sub = importZipIntoDir(
+                            uri,
+                            dir,
+                            File(dir, "chapters").apply { mkdirs() },
+                            File(dir, "bgm").apply { mkdirs() },
+                            File(dir, "sfx").apply { mkdirs() },
+                            charactersOnlyZip = true
+                        )
+                        added += sub.characters
+                    }
+                    lower.endsWith(".json") -> {
+                        val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@runCatching
+                        added += mergeCharactersJson(dir, text)
+                    }
+                    lower.substringAfterLast('.', "") in IMAGE_EXTS -> {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            File(charDir, safeName).outputStream().use { out -> input.copyTo(out) }
+                        }
+                        added++
+                    }
+                }
+            }
+        }
+        cacheCharacterCount(dir, loadCharacters(albumId).size)
+        return added
+    }
+
     fun updateAlbumMeta(albumId: String, title: String, author: String, description: String): AlbumPack? {
         val dir = File(albumsRoot, albumId)
         if (!dir.exists()) return null
@@ -151,7 +265,9 @@ class ManifestRepository(private val context: Context) {
         var bgmAdded = 0
         var sfxAdded = 0
         var glossaryAdded = 0
+        var charactersAdded = 0
         var coverAdded = false
+        val charDir = File(dir, "characters")
 
         for (uri in uris) {
             val rawName = queryDisplayName(uri) ?: continue
@@ -165,12 +281,15 @@ class ManifestRepository(private val context: Context) {
                         bgmAdded += sub.bgm
                         sfxAdded += sub.sfx
                         glossaryAdded += sub.glossary
+                        charactersAdded += sub.characters
                         if (sub.cover) coverAdded = true
                     }
                     lower.endsWith(".json") -> {
                         val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@runCatching
                         if (lower == "album.json") {
                             File(dir, "album.json").writeText(text, Charsets.UTF_8)
+                        } else if (lower == "characters.json" || lower == "cast.json" || lower == "profiles.json") {
+                            charactersAdded += mergeCharactersJson(dir, text)
                         } else if (lower == "glossary.json" || lower == "lore.json" || lower == "terms.json") {
                             glossaryAdded += mergeGlossaryJson(dir, text)
                         } else if (parseChapterJson(safeName, text, albumId) != null) {
@@ -179,11 +298,19 @@ class ManifestRepository(private val context: Context) {
                         }
                     }
                     lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp") -> {
-                        val ext = safeName.substringAfterLast('.', "png")
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            File(dir, "cover.$ext").outputStream().use { out -> input.copyTo(out) }
+                        if (lower.startsWith("cover.") || lower.startsWith("icon.") || lower.startsWith("album.")) {
+                            val ext = safeName.substringAfterLast('.', "png")
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                File(dir, "cover.$ext").outputStream().use { out -> input.copyTo(out) }
+                            }
+                            coverAdded = true
+                        } else {
+                            charDir.mkdirs()
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                File(charDir, safeName).outputStream().use { out -> input.copyTo(out) }
+                            }
+                            charactersAdded++
                         }
-                        coverAdded = true
                     }
                     lower.endsWith(".mp3") || lower.endsWith(".wav") || lower.endsWith(".m4a") || lower.endsWith(".ogg") -> {
                         val isSfx = lower.endsWith(".wav") || SFX_HINTS.any { lower.contains(it) }
@@ -199,7 +326,7 @@ class ManifestRepository(private val context: Context) {
 
         ensureAlbumJson(dir, firstName.substringBeforeLast('.').replace('_', ' ').ifBlank { "Imported Album" })
         val meta = readAlbumMeta(dir) ?: return null
-        return ImportSummary(meta, chAdded, bgmAdded, sfxAdded, coverAdded || meta.coverPath != null, glossaryAdded)
+        return ImportSummary(meta, chAdded, bgmAdded, sfxAdded, coverAdded || meta.coverPath != null, glossaryAdded, charactersAdded)
     }
 
     private fun importZipPack(uri: Uri, zipDisplayName: String): ImportSummary? {
@@ -213,17 +340,33 @@ class ManifestRepository(private val context: Context) {
         val counts = importZipIntoDir(uri, dir, chDir, bgmDir, sfxDir)
         ensureAlbumJson(dir, rawTitle)
         val meta = readAlbumMeta(dir) ?: return null
-        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover || meta.coverPath != null, counts.glossary)
+        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover || meta.coverPath != null, counts.glossary, counts.characters)
     }
 
-    private data class ZipCounts(val chapters: Int, val bgm: Int, val sfx: Int, val cover: Boolean, val glossary: Int = 0)
+    private data class ZipCounts(
+        val chapters: Int,
+        val bgm: Int,
+        val sfx: Int,
+        val cover: Boolean,
+        val glossary: Int = 0,
+        val characters: Int = 0
+    )
 
-    private fun importZipIntoDir(uri: Uri, rootDir: File, chDir: File, bgmDir: File, sfxDir: File): ZipCounts {
+    private fun importZipIntoDir(
+        uri: Uri,
+        rootDir: File,
+        chDir: File,
+        bgmDir: File,
+        sfxDir: File,
+        charactersOnlyZip: Boolean = false
+    ): ZipCounts {
         var chapters = 0
         var bgm = 0
         var sfx = 0
         var glossary = 0
+        var characters = 0
         var cover = false
+        val charDir = File(rootDir, "characters")
 
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -234,9 +377,27 @@ class ManifestRepository(private val context: Context) {
                         val lowerPath = path.lowercase()
                         val baseName = sanitizeFileName(path.substringAfterLast('/'))
                         val lowerBase = baseName.lowercase()
+                        val ext = lowerBase.substringAfterLast('.', "")
+                        val isInCharFolder = CHARACTER_DIR_HINTS.any { lowerPath.contains(it) } ||
+                            lowerPath.startsWith("characters/") ||
+                            lowerPath.startsWith("portraits/") ||
+                            lowerPath.startsWith("avatars/") ||
+                            lowerPath.startsWith("chars/")
 
                         if (!entry.isDirectory && baseName.isNotBlank() && !lowerPath.contains("__macosx/")) {
                             when {
+                                lowerBase == "characters.json" || lowerBase == "cast.json" || lowerBase == "profiles.json" -> {
+                                    val incomingRaw = zis.readBytes().toString(Charsets.UTF_8)
+                                    characters += mergeCharactersJson(rootDir, incomingRaw)
+                                }
+                                ext in IMAGE_EXTS && (isInCharFolder || (charactersOnlyZip && !lowerBase.startsWith("cover.") && !lowerBase.startsWith("icon.") && !lowerBase.startsWith("album."))) -> {
+                                    charDir.mkdirs()
+                                    File(charDir, baseName).writeBytes(zis.readBytes())
+                                    characters++
+                                }
+                                charactersOnlyZip -> {
+                                    // Skip non-character entries when importing via Characters screen
+                                }
                                 lowerBase == "album.json" -> {
                                     val incomingRaw = zis.readBytes().toString(Charsets.UTF_8)
                                     mergeAlbumJson(File(rootDir, "album.json"), incomingRaw)
@@ -259,12 +420,10 @@ class ManifestRepository(private val context: Context) {
                                         chapters++
                                     }
                                 }
-                                (lowerBase.startsWith("cover.") || lowerBase.startsWith("icon.") || lowerBase.startsWith("album.")) &&
-                                    (lowerBase.endsWith(".png") || lowerBase.endsWith(".jpg") || lowerBase.endsWith(".jpeg") || lowerBase.endsWith(".webp")) -> {
-                                    val ext = lowerBase.substringAfterLast('.', "png")
+                                (lowerBase.startsWith("cover.") || lowerBase.startsWith("icon.") || lowerBase.startsWith("album.")) && ext in IMAGE_EXTS -> {
                                     rootDir.listFiles()?.filter {
                                         it.isFile && (it.nameWithoutExtension.equals("cover", true) || it.nameWithoutExtension.equals("icon", true)) &&
-                                            it.extension.lowercase() in listOf("png", "jpg", "jpeg", "webp")
+                                            it.extension.lowercase() in IMAGE_EXTS
                                     }?.forEach { it.delete() }
                                     File(rootDir, "cover.$ext").writeBytes(zis.readBytes())
                                     cover = true
@@ -296,7 +455,43 @@ class ManifestRepository(private val context: Context) {
                 }
             }
         }
-        return ZipCounts(chapters, bgm, sfx, cover, glossary)
+        if (characters > 0) {
+            cacheCharacterCount(rootDir, loadCharacters(rootDir.name).size)
+        }
+        return ZipCounts(chapters, bgm, sfx, cover, glossary, characters)
+    }
+
+    private fun mergeCharactersJson(rootDir: File, incomingRaw: String): Int {
+        val incoming = ManifestTools.parseCharactersJson(incomingRaw)
+        if (incoming.isEmpty()) return 0
+        val file = File(rootDir, "characters.json")
+        val existing = runCatching {
+            if (file.exists()) ManifestTools.parseCharactersJson(file.readText(Charsets.UTF_8)) else emptyList()
+        }.getOrDefault(emptyList())
+        val merged = LinkedHashMap<String, CharacterProfile>()
+        existing.forEach { merged[it.name.lowercase()] = it }
+        var addedOrUpdated = 0
+        incoming.forEach { inc ->
+            val key = inc.name.lowercase()
+            val prev = merged[key]
+            merged[key] = if (prev == null) inc else prev.copy(
+                alias = inc.alias.ifBlank { prev.alias },
+                role = inc.role.ifBlank { prev.role },
+                affiliation = inc.affiliation.ifBlank { prev.affiliation },
+                cultivation = inc.cultivation.ifBlank { prev.cultivation },
+                age = inc.age.ifBlank { prev.age },
+                gender = inc.gender.ifBlank { prev.gender },
+                firstAppearance = inc.firstAppearance.ifBlank { prev.firstAppearance },
+                traits = if (inc.traits.isNotEmpty()) inc.traits else prev.traits,
+                description = inc.description.ifBlank { prev.description },
+                imageFile = inc.imageFile.ifBlank { prev.imageFile }
+            )
+            addedOrUpdated++
+        }
+        val mergedList = merged.values.toList()
+        file.writeText(ManifestTools.serializeCharacters(mergedList), Charsets.UTF_8)
+        cacheCharacterCount(rootDir, mergedList.size)
+        return addedOrUpdated
     }
 
     private fun mergeGlossaryJson(rootDir: File, incomingRaw: String): Int {
@@ -356,7 +551,7 @@ class ManifestRepository(private val context: Context) {
         val sfxDir = File(dir, "sfx").apply { mkdirs() }
         val counts = importZipIntoDir(uri, dir, chDir, bgmDir, sfxDir)
         val meta = readAlbumMeta(dir) ?: return null
-        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover, counts.glossary)
+        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover, counts.glossary, counts.characters)
     }
 
     private fun ensureAlbumJson(dir: File, fallbackTitle: String) {
@@ -426,6 +621,20 @@ class ManifestRepository(private val context: Context) {
             else -> 0
         }
 
+        val charsFile = File(dir, "characters.json")
+        val charsDir = File(dir, "characters")
+        val hasChars = charsFile.exists() || (charsDir.exists() && charsDir.listFiles()?.any { it.isFile && it.extension.lowercase() in IMAGE_EXTS } == true)
+        val cachedCharCount = if (metaObj?.has("characterCount") == true) metaObj.optInt("characterCount", -1) else -1
+        val characterCount = when {
+            cachedCharCount >= 0 && hasChars -> cachedCharCount
+            hasChars -> {
+                val cnt = loadCharacters(dir.name).size
+                cacheCharacterCount(dir, cnt)
+                cnt
+            }
+            else -> 0
+        }
+
         return AlbumPack(
             id = dir.name,
             title = title,
@@ -438,7 +647,8 @@ class ManifestRepository(private val context: Context) {
             bgmGroups = bgmGroupsMap,
             sfxCues = sfxCues,
             chapterCount = chCount,
-            glossaryCount = glossaryCount
+            glossaryCount = glossaryCount,
+            characterCount = characterCount
         )
     }
 
@@ -464,6 +674,8 @@ class ManifestRepository(private val context: Context) {
     }
 
     companion object {
+        private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp")
+        private val CHARACTER_DIR_HINTS = listOf("/characters/", "/portraits/", "/avatars/", "/chars/")
         private val CHAPTER_NUM_REGEX = Regex("ch_(\\d+)", RegexOption.IGNORE_CASE)
         private val SPEAKER_PREFIX_REGEX = Regex("^([NMF])\\s*:\\s*(.+)$")
         private val SFX_HINTS = listOf("sfx", "clash", "thunder", "slam", "whoosh", "bell", "chime", "impact")

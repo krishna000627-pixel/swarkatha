@@ -143,6 +143,22 @@ data class Chapter(
     val lineCount: Int get() = lines.size
 }
 
+data class CharacterProfile(
+    val id: String,
+    val name: String,
+    val alias: String = "",
+    val role: String = "",
+    val affiliation: String = "",
+    val cultivation: String = "",
+    val age: String = "",
+    val gender: String = "",
+    val firstAppearance: String = "",
+    val traits: List<String> = emptyList(),
+    val description: String = "",
+    val imageFile: String = "",
+    val imagePath: String? = null
+)
+
 data class AlbumPack(
     val id: String,
     val title: String,
@@ -155,7 +171,8 @@ data class AlbumPack(
     val bgmGroups: Map<String, Int> = emptyMap(),
     val sfxCues: List<String> = emptyList(),
     val chapterCount: Int = 0,
-    val glossaryCount: Int = 0
+    val glossaryCount: Int = 0,
+    val characterCount: Int = 0
 )
 
 data class ImportSummary(
@@ -164,7 +181,8 @@ data class ImportSummary(
     val bgmAdded: Int,
     val sfxAdded: Int,
     val hasCover: Boolean,
-    val glossaryAdded: Int = 0
+    val glossaryAdded: Int = 0,
+    val charactersAdded: Int = 0
 )
 
 data class TtsVoiceInfo(
@@ -232,6 +250,8 @@ data class PlayerUiState(
     val glossaryRules: List<GlossaryRule> = emptyList(),
     val glossaryEntries: List<GlossaryEntry> = emptyList(),
     val glossaryRuleHits: Map<String, Int> = emptyMap(),
+    val characters: List<CharacterProfile> = emptyList(),
+    val pinnedCharacterIds: Set<String> = emptySet(),
     val bookmarks: List<BookmarkItem> = emptyList(),
     val listeningStats: ListeningStats = ListeningStats(),
     val auditReport: AuditReport? = null,

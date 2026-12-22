@@ -98,6 +98,12 @@ class PrefsStore(context: Context) {
     fun setPinnedGlossaryIds(albumId: String, ids: Set<String>) =
         prefs.edit().putStringSet("pinned_glossary_$albumId", ids.toSet()).apply()
 
+    fun getPinnedCharacterIds(albumId: String): Set<String> =
+        prefs.getStringSet("pinned_chars_$albumId", emptySet())?.toSet() ?: emptySet()
+
+    fun setPinnedCharacterIds(albumId: String, ids: Set<String>) =
+        prefs.edit().putStringSet("pinned_chars_$albumId", ids.toSet()).apply()
+
     fun isCustomVoiceProfileEnabled(albumId: String): Boolean =
         prefs.getBoolean("custom_voice_album_$albumId", false)
 

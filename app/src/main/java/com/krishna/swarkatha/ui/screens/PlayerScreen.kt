@@ -65,6 +65,7 @@ fun PlayerScreen(
     onSeekLine: (Int) -> Unit,
     onToggleBookmark: (Int) -> Unit,
     onOpenBookmarks: () -> Unit,
+    onOpenCharacters: () -> Unit,
     onOpenGlossary: () -> Unit,
     onOpenSettings: () -> Unit,
     onCycleSpeed: () -> Unit,
@@ -254,6 +255,11 @@ fun PlayerScreen(
                         onDismissRequest = { showOverflowMenu = false },
                         modifier = Modifier.background(CardElevated)
                     ) {
+                        DropdownMenuItem(
+                            text = { Text("Characters", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.People, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                            onClick = { showOverflowMenu = false; onOpenCharacters() }
+                        )
                         if (!state.hideGlossaryForAlbum) {
                             DropdownMenuItem(
                                 text = { Text("Glossary", color = TextPrimary) },

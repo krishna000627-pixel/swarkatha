@@ -248,6 +248,170 @@ object ManifestTools {
         return "$header\n$rows"
     }
 
+    fun parseCharactersJson(rawJson: String): List<CharacterProfile> {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        fun parseObj(obj: JSONObject, idx: Int, usedIds: HashSet<String>): CharacterProfile? {
+            val name = obj.optString("name")
+                .ifBlank { obj.optString("term") }
+                .ifBlank { obj.optString("character") }
+                .ifBlank { obj.optString("title") }
+                .trim()
+            if (name.isEmpty()) return null
+
+            val alias = obj.optString("alias")
+                .ifBlank { obj.optString("english") }
+                .ifBlank { obj.optString("nickname") }
+                .ifBlank { obj.optString("epithet") }
+                .trim()
+            val role = obj.optString("role")
+                .ifBlank { obj.optString("type") }
+                .ifBlank { obj.optString("tag") }
+                .trim()
+            val affiliation = obj.optString("affiliation")
+                .ifBlank { obj.optString("sect") }
+                .ifBlank { obj.optString("clan") }
+                .ifBlank { obj.optString("academy") }
+                .ifBlank { obj.optString("faction") }
+                .trim()
+            val cultivation = obj.optString("cultivation")
+                .ifBlank { obj.optString("realm") }
+                .ifBlank { obj.optString("rank") }
+                .ifBlank { obj.optString("power") }
+                .ifBlank { obj.optString("level") }
+                .trim()
+            val age = obj.optString("age").trim()
+            val gender = obj.optString("gender").ifBlank { obj.optString("sex") }.trim()
+            val firstAppearance = obj.optString("firstAppearance")
+                .ifBlank { obj.optString("first_appearance") }
+                .ifBlank { obj.optString("debut") }
+                .ifBlank { obj.optString("chapter") }
+                .trim()
+            val description = obj.optString("description")
+                .ifBlank { obj.optString("bio") }
+                .ifBlank { obj.optString("about") }
+                .ifBlank { obj.optString("notes") }
+                .ifBlank { obj.optString("info") }
+                .ifBlank { obj.optString("summary") }
+                .trim()
+            val imageFile = obj.optString("image")
+                .ifBlank { obj.optString("portrait") }
+                .ifBlank { obj.optString("avatar") }
+                .ifBlank { obj.optString("photo") }
+                .ifBlank { obj.optString("file") }
+                .trim()
+
+            val traitsArr = obj.optJSONArray("traits") ?: obj.optJSONArray("tags")
+            val traits = if (traitsArr != null) {
+                buildList {
+                    for (t in 0 until traitsArr.length()) {
+                        val s = traitsArr.optString(t).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            } else {
+                obj.optString("traits").split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
+            }
+
+            var id = obj.optString("id").trim().ifBlank { "c_${name.lowercase().hashCode()}_$idx" }
+            if (!usedIds.add(id)) {
+                id = "c_${name.lowercase().hashCode()}_${idx}_${usedIds.size}"
+                usedIds.add(id)
+            }
+            return CharacterProfile(
+                id = id,
+                name = name,
+                alias = alias,
+                role = role,
+                affiliation = affiliation,
+                cultivation = cultivation,
+                age = age,
+                gender = gender,
+                firstAppearance = firstAppearance,
+                traits = traits,
+                description = description,
+                imageFile = imageFile
+            )
+        }
+
+        // JSON array: [{ name, alias, role, image, description, ... }]
+        runCatching {
+            val arr = JSONArray(trimmed)
+            val list = ArrayList<CharacterProfile>(arr.length())
+            val usedIds = HashSet<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                parseObj(obj, i, usedIds)?.let { list.add(it) }
+            }
+            return list
+        }
+
+        // JSON object wrapper: { "characters": [...] } or { "Name": { ... } }
+        runCatching {
+            val obj = JSONObject(trimmed)
+            val arrCandidate = obj.optJSONArray("characters")
+                ?: obj.optJSONArray("cast")
+                ?: obj.optJSONArray("profiles")
+                ?: obj.optJSONArray("entries")
+            if (arrCandidate != null) {
+                return parseCharactersJson(arrCandidate.toString())
+            }
+            val mapObj = obj.optJSONObject("characters") ?: obj
+            val list = mutableListOf<CharacterProfile>()
+            val usedIds = HashSet<String>()
+            val keys = mapObj.keys()
+            var idx = 0
+            while (keys.hasNext()) {
+                val k = keys.next().trim()
+                if (k.isEmpty()) continue
+                when (val v = mapObj.opt(k)) {
+                    is JSONObject -> {
+                        if (!v.has("name")) v.put("name", k)
+                        parseObj(v, idx++, usedIds)?.let { list.add(it) }
+                    }
+                    is String -> {
+                        var id = "c_${k.lowercase().hashCode()}_${idx++}"
+                        if (!usedIds.add(id)) {
+                            id = "${id}_${usedIds.size}"
+                            usedIds.add(id)
+                        }
+                        list.add(CharacterProfile(id = id, name = k, description = v.trim()))
+                    }
+                }
+            }
+            return list
+        }
+
+        return emptyList()
+    }
+
+    fun serializeCharacters(characters: List<CharacterProfile>): String {
+        val arr = JSONArray()
+        characters.forEach { c ->
+            val traitsArr = JSONArray()
+            c.traits.forEach { traitsArr.put(it) }
+            arr.put(
+                JSONObject()
+                    .put("id", c.id)
+                    .put("name", c.name)
+                    .put("alias", c.alias)
+                    .put("role", c.role)
+                    .put("affiliation", c.affiliation)
+                    .put("cultivation", c.cultivation)
+                    .put("age", c.age)
+                    .put("gender", c.gender)
+                    .put("firstAppearance", c.firstAppearance)
+                    .put("traits", traitsArr)
+                    .put("description", c.description)
+                    .put("image", c.imageFile)
+            )
+        }
+        return arr.toString(2)
+    }
+
+    fun newCharacterId(): String = "c_${UUID.randomUUID().toString().take(8)}"
+
     fun parseBulkRules(raw: String): List<GlossaryRule> {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return emptyList()
