@@ -137,6 +137,17 @@ class BgmSfxEngine {
         }
     }
 
+    fun previewSfx(key: String): Boolean {
+        val id = sfxMap[key.trim().lowercase()] ?: return false
+        soundPool.play(id, 0.85f, 0.85f, 1, 0, 1.0f)
+        return true
+    }
+
+    fun hasBgmGroup(mood: String): Boolean {
+        val key = mood.lowercase().trim()
+        return activeBgmGroups[key]?.isNotEmpty() == true
+    }
+
     private fun releaseBgmPlayer() {
         runCatching {
             bgmPlayer?.stop()

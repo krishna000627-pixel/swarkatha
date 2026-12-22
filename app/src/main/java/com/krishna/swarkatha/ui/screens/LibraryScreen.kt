@@ -1,5 +1,6 @@
 package com.krishna.swarkatha.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -37,8 +38,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.krishna.swarkatha.data.AlbumPack
 import com.krishna.swarkatha.data.Chapter
+import com.krishna.swarkatha.data.ChapterSortOrder
 import com.krishna.swarkatha.data.PlayerUiState
 import com.krishna.swarkatha.ui.components.AlbumCoverImage
+import com.krishna.swarkatha.ui.components.PlayingBars
+import com.krishna.swarkatha.ui.components.formatDurationEstimate
 import com.krishna.swarkatha.ui.theme.*
 import java.util.Calendar
 
@@ -49,21 +53,32 @@ fun LibraryScreen(
     onSearchChange: (String) -> Unit,
     onSelectAlbum: (AlbumPack) -> Unit,
     onDeleteAlbum: (AlbumPack) -> Unit,
+    onUpdateAlbumMeta: (title: String, author: String, description: String) -> Unit,
     onPickAlbumCover: () -> Unit,
     onSelectChapter: (Chapter) -> Unit,
+    onMarkChapterCompleted: (Chapter) -> Unit,
+    onResetChapterProgress: (Chapter) -> Unit,
+    onSetSortOrder: (ChapterSortOrder) -> Unit,
     onImportNewPack: () -> Unit,
     onAddFilesToAlbum: () -> Unit,
     onUpdateAlbumZip: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenTools: () -> Unit,
+    onOpenBookmarks: () -> Unit,
     onPreloadNow: () -> Unit,
     onResumeClick: () -> Unit
 ) {
     val activeAlbum = state.selectedAlbum
     var showStoryPage by remember { mutableStateOf(false) }
     var showDetailsSheet by remember { mutableStateOf(false) }
+    var showEditMetaDialog by remember { mutableStateOf(false) }
+    var confirmDeleteAlbum by remember { mutableStateOf<AlbumPack?>(null) }
     var moodFilter by remember { mutableStateOf("all") }
     var searchExpanded by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showStoryPage) {
+        showStoryPage = false
+    }
 
     val greeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
@@ -74,14 +89,51 @@ fun LibraryScreen(
         }
     }
 
-    val filtered = state.chapters.filter { ch ->
-        val q = state.searchQuery.trim()
-        val matchesQuery = q.isEmpty() ||
-            ch.number.toString().contains(q) ||
-            ch.title.contains(q, ignoreCase = true) ||
-            ch.dominantBgm.contains(q, ignoreCase = true)
-        val matchesMood = moodFilter == "all" || ch.dominantBgm.equals(moodFilter, ignoreCase = true)
-        matchesQuery && matchesMood
+    val searchQuery = state.searchQuery.trim()
+    val filteredWithSnippets = remember(state.chapters, searchQuery, moodFilter, state.chapterProgress, state.chapterSortOrder) {
+        val base = state.chapters.mapNotNull { ch ->
+            val doneLine = state.chapterProgress[ch.id] ?: 0
+            val isCompleted = ch.lineCount > 0 && doneLine >= (ch.lineCount - 1)
+            val matchesMood = when (moodFilter) {
+                "all" -> true
+                "unfinished" -> !isCompleted
+                else -> ch.dominantBgm.equals(moodFilter, ignoreCase = true)
+            }
+            if (!matchesMood) return@mapNotNull null
+
+            val snippet: String? = if (searchQuery.isEmpty()) {
+                null
+            } else if (
+                ch.number.toString().contains(searchQuery) ||
+                ch.title.contains(searchQuery, ignoreCase = true) ||
+                ch.dominantBgm.contains(searchQuery, ignoreCase = true)
+            ) {
+                null
+            } else {
+                val hit = ch.lines.firstOrNull { it.text.contains(searchQuery, ignoreCase = true) }
+                if (hit != null) "L${hit.index + 1}: ${hit.text}" else return@mapNotNull null
+            }
+            ch to snippet
+        }
+
+        when (state.chapterSortOrder) {
+            ChapterSortOrder.NUMBER_ASC -> base.sortedWith(compareBy({ it.first.number }, { it.first.id }))
+            ChapterSortOrder.NUMBER_DESC -> base.sortedWith(compareByDescending<Pair<Chapter, String?>> { it.first.number }.thenByDescending { it.first.id })
+            ChapterSortOrder.UNFINISHED_FIRST -> base.sortedWith(
+                compareBy<Pair<Chapter, String?>> { (ch, _) ->
+                    val done = state.chapterProgress[ch.id] ?: 0
+                    if (ch.lineCount > 0 && done >= ch.lineCount - 1) 1 else 0
+                }.thenBy { it.first.number }
+            )
+        }
+    }
+
+    val activeAlbumBookmarksCount = remember(state.bookmarks, activeAlbum?.id) {
+        if (activeAlbum == null) 0
+        else state.bookmarks.count { bm ->
+            val bAlbum = bm.albumId.ifBlank { bm.chapterId.substringBefore("__", "") }
+            bAlbum == activeAlbum.id
+        }
     }
 
     Box(
@@ -91,17 +143,11 @@ fun LibraryScreen(
     ) {
         // Blurred ambient cover glow behind header
         if (activeAlbum?.coverPath != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(340.dp)
-            ) {
+            Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
                 AlbumCoverImage(
                     coverPath = activeAlbum.coverPath,
                     contentDescription = null,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(80.dp)
+                    modifier = Modifier.fillMaxSize().blur(80.dp)
                 )
                 Box(
                     modifier = Modifier
@@ -129,7 +175,7 @@ fun LibraryScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = listBottomPadding)
             ) {
-                // Top Bar (no bottom nav bar anywhere!)
+                // Top Bar
                 item {
                     Row(
                         modifier = Modifier
@@ -155,7 +201,7 @@ fun LibraryScreen(
                             Text(
                                 text = when {
                                     state.isPreloadingActive -> "Preloading ${state.preloadedChaptersCount}/10 chapters"
-                                    inStory && activeAlbum != null -> "${activeAlbum.chapterCount} episodes"
+                                    inStory && activeAlbum != null -> "${activeAlbum.chapterCount} episodes • ${state.glossaryEntries.size} glossary terms"
                                     else -> "${state.albums.size} novel${if (state.albums.size == 1) "" else "s"} in your shelf"
                                 },
                                 fontSize = 11.5.sp,
@@ -173,12 +219,20 @@ fun LibraryScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             GlassCircleButton(
-                                icon = Icons.Rounded.SystemUpdateAlt,
-                                contentDescription = "Update Pack",
-                                onClick = onUpdateAlbumZip
+                                icon = Icons.Rounded.MenuBook,
+                                contentDescription = "Glossary",
+                                onClick = onOpenTools
                             )
                             Spacer(Modifier.width(6.dp))
                         } else {
+                            if (state.bookmarks.isNotEmpty()) {
+                                GlassCircleButton(
+                                    icon = Icons.Rounded.Bookmarks,
+                                    contentDescription = "Bookmarks",
+                                    onClick = onOpenBookmarks
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
                             GlassCircleButton(
                                 icon = Icons.Rounded.Add,
                                 contentDescription = "Import Novel",
@@ -194,7 +248,7 @@ fun LibraryScreen(
                     }
                 }
 
-                // Expandable Search Pill (on Story page)
+                // Expandable Search Pill (matches title, ep #, mood, OR dialogue lines!)
                 if (inStory) {
                     item {
                         AnimatedVisibility(
@@ -209,7 +263,7 @@ fun LibraryScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 20.dp, vertical = 6.dp)
                                     .height(50.dp),
-                                placeholder = { Text("Search episodes or mood...", color = TextMuted, fontSize = 13.5.sp) },
+                                placeholder = { Text("Search episode, mood, or dialogue text...", color = TextMuted, fontSize = 13.sp) },
                                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp)) },
                                 trailingIcon = if (state.searchQuery.isNotEmpty()) {
                                     {
@@ -233,7 +287,7 @@ fun LibraryScreen(
                     }
                 }
 
-                // Empty State (no novels imported)
+                // Empty State
                 if (state.albums.isEmpty()) {
                     item {
                         Column(
@@ -255,7 +309,7 @@ fun LibraryScreen(
                             }
                             Text("No novels yet", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                             Text(
-                                "Import a story pack (.zip) with cover art, BGM tracks, SFX cues, and Hindi chapters.",
+                                "Import a story pack (.zip) with cover art, BGM tracks, SFX cues, glossary.json, and Hindi chapters.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 textAlign = TextAlign.Center,
                                 color = TextSecondary
@@ -276,12 +330,15 @@ fun LibraryScreen(
                 }
 
                 if (!inStory) {
-                    // HOME PAGE: Jump Back In + Multi-Novel 2-Column Cover Grid (padded to 6 balanced slots)
+                    // HOME PAGE: Jump Back In card
                     val cur = state.currentChapter
                     if (activeAlbum != null && cur != null) {
                         item {
                             val curLine = state.chapterProgress[cur.id] ?: 0
                             val pct = if (cur.lineCount > 0) (curLine.toFloat() / cur.lineCount.toFloat()).coerceIn(0f, 1f) else 0f
+                            val remChars = cur.lines.drop(curLine).sumOf { it.text.length }
+                            val eta = formatDurationEstimate(remChars, state.globalSpeed)
+
                             SectionHeader("Jump Back In")
                             Surface(
                                 modifier = Modifier
@@ -301,11 +358,16 @@ fun LibraryScreen(
                                         AlbumCoverImage(
                                             coverPath = activeAlbum.coverPath,
                                             contentDescription = activeAlbum.title,
-                                            modifier = Modifier.size(60.dp).clip(RoundedCornerShape(12.dp))
+                                            modifier = Modifier.size(62.dp).clip(RoundedCornerShape(12.dp))
                                         )
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(activeAlbum.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("Ep ${cur.number} • Line ${state.currentLineIndex + 1}/${cur.lineCount}", color = AccentAmber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                if (state.isPlaying) {
+                                                    PlayingBars(color = AccentAmber, maxHeight = 12.dp, barWidth = 2.5.dp, isPlaying = true)
+                                                }
+                                                Text(activeAlbum.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text("Ep ${cur.number} • ${(pct * 100).toInt()}% • $eta left", color = AccentAmber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                             Text(cleanTitle(cur.title), color = TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Surface(
@@ -329,11 +391,37 @@ fun LibraryScreen(
                         }
                     }
 
+                    // Quick Home shortcuts strip
+                    if (activeAlbum != null) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                HomeQuickChip(
+                                    icon = Icons.Rounded.MenuBook,
+                                    label = "Glossary",
+                                    badge = if (activeAlbum.glossaryCount > 0) "${activeAlbum.glossaryCount}" else null,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = onOpenTools
+                                )
+                                HomeQuickChip(
+                                    icon = Icons.Rounded.Bookmarks,
+                                    label = "Bookmarks",
+                                    badge = if (state.bookmarks.isNotEmpty()) "${state.bookmarks.size}" else null,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = onOpenBookmarks
+                                )
+                            }
+                        }
+                    }
+
+                    // Clean 2-column novel shelf (just 1 "+ Import Novel" card — no empty wall!)
                     item {
                         SectionHeader("Your Novels", actionLabel = "+ Import", onAction = onImportNewPack)
-                        val minSlots = 6
-                        val paddedSlots = (state.albums.size + 1).coerceAtLeast(minSlots)
-                        val gridEntries: List<AlbumPack?> = state.albums + List(paddedSlots - state.albums.size) { null }
+                        val gridEntries: List<AlbumPack?> = state.albums + listOf(null)
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -360,13 +448,19 @@ fun LibraryScreen(
                                                         .fillMaxSize()
                                                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x33000000), Color(0xDD000000))))
                                                 )
-                                                if (isSelected) {
-                                                    Surface(
-                                                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-                                                        shape = RoundedCornerShape(50),
-                                                        color = AccentOrange
-                                                    ) {
-                                                        Text("ACTIVE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                                                Row(
+                                                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    if (isSelected) {
+                                                        Surface(shape = RoundedCornerShape(50), color = AccentOrange) {
+                                                            Text("ACTIVE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                                                        }
+                                                    }
+                                                    if (album.glossaryCount > 0) {
+                                                        Surface(shape = RoundedCornerShape(50), color = Color(0xAA000000), border = BorderStroke(0.5.dp, GlassStroke)) {
+                                                            Text("${album.glossaryCount} terms", color = AccentAmber, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                                        }
                                                     }
                                                 }
                                                 Column(modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)) {
@@ -408,16 +502,18 @@ fun LibraryScreen(
                         }
                     }
                 } else if (activeAlbum != null) {
-                    // STORY PAGE (opened by tapping a novel on Home)
+                    // STORY PAGE
                     val cur = state.currentChapter
+                    val completedCount = state.chapters.count { ch ->
+                        val done = state.chapterProgress[ch.id] ?: 0
+                        ch.lineCount > 0 && done >= (ch.lineCount - 1)
+                    }
+                    val totalPct = if (state.chapters.isNotEmpty()) completedCount.toFloat() / state.chapters.size.toFloat() else 0f
                     val curIdx = state.chapters.indexOfFirst { it.id == cur?.id }.coerceAtLeast(0)
                     val quickItems = state.chapters.drop(curIdx).take(6).ifEmpty { state.chapters.take(6) }
 
                     // Hero Banner
                     item {
-                        val curLine = cur?.let { state.chapterProgress[it.id] ?: 0 } ?: 0
-                        val pct = if (cur != null && cur.lineCount > 0) (curLine.toFloat() / cur.lineCount.toFloat()).coerceIn(0f, 1f) else 0f
-
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -460,7 +556,7 @@ fun LibraryScreen(
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(activeAlbum.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            if (cur != null) "Ep ${cur.number} • ${cleanTitle(cur.title)}" else "${activeAlbum.chapterCount} episodes",
+                                            "$completedCount/${state.chapters.size} completed • ${(totalPct * 100).toInt()}%",
                                             color = Color(0xFFD4D4DE),
                                             fontSize = 12.sp,
                                             maxLines = 1,
@@ -477,54 +573,61 @@ fun LibraryScreen(
                                         }
                                     }
                                 }
-                                if (cur != null) {
-                                    LinearProgressIndicator(
-                                        progress = { pct },
-                                        modifier = Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(4.dp)),
-                                        color = Color.White,
-                                        trackColor = Color(0x33FFFFFF)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // About This Novel — tapping "Read more" opens the full Novel Details Sheet!
-                    item {
-                        val descText = activeAlbum.description.ifBlank {
-                            "No synopsis yet. Tap Read more to view album details, update this novel with a .zip pack, or add chapters."
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 10.dp)
-                                .clickable { showDetailsSheet = true },
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color(0x18FFFFFF),
-                            border = BorderStroke(0.75.dp, GlassStroke)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("About this novel", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    Text("Read more ›", color = AccentAmber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                                if (activeAlbum.author.isNotBlank()) {
-                                    Text(activeAlbum.author, color = AccentAmber.copy(alpha = 0.85f), fontSize = 11.5.sp)
-                                }
-                                Text(
-                                    text = descText,
-                                    color = TextSecondary,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 18.sp,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
+                                LinearProgressIndicator(
+                                    progress = { totalPct },
+                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(4.dp)),
+                                    color = AccentAmber,
+                                    trackColor = Color(0x33FFFFFF)
                                 )
                             }
                         }
                     }
 
-                    // Quick Pick 2-column grid
-                    if (quickItems.isNotEmpty()) {
+                    // Action pills row: Glossary | Bookmarks | Update ZIP | Details
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StoryActionPill(Icons.Rounded.MenuBook, "Glossary (${state.glossaryEntries.size})", onOpenTools)
+                            StoryActionPill(Icons.Rounded.Bookmarks, "Saved ($activeAlbumBookmarksCount)", onOpenBookmarks)
+                            StoryActionPill(Icons.Rounded.SystemUpdateAlt, "Update ZIP", onUpdateAlbumZip)
+                            StoryActionPill(Icons.Rounded.Info, "Details") { showDetailsSheet = true }
+                        }
+                    }
+
+                    // About This Novel preview
+                    item {
+                        val descText = activeAlbum.description.ifBlank {
+                            "No synopsis yet. Tap to edit title, author, synopsis, or manage story pack files."
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .clickable { showDetailsSheet = true },
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0x18FFFFFF),
+                            border = BorderStroke(0.75.dp, GlassStroke)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("About this novel", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("Manage ›", color = AccentAmber, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                if (activeAlbum.author.isNotBlank()) {
+                                    Text(activeAlbum.author, color = AccentAmber.copy(alpha = 0.85f), fontSize = 11.5.sp)
+                                }
+                                Text(descText, color = TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
+                    // Quick Pick grid
+                    if (quickItems.isNotEmpty() && searchQuery.isEmpty()) {
                         item {
                             SectionHeader("Quick Pick")
                             Column(
@@ -557,9 +660,17 @@ fun LibraryScreen(
                         }
                     }
 
-                    // Filter chips + Glossary + All Episodes
+                    // Filter chips + Sort toggle
                     item {
-                        SectionHeader("All Episodes (${filtered.size})", actionLabel = "Glossary", onAction = onOpenTools)
+                        SectionHeader(
+                            title = "All Episodes (${filteredWithSnippets.size})",
+                            actionLabel = "⇄ ${state.chapterSortOrder.label}",
+                            onAction = {
+                                val values = ChapterSortOrder.entries
+                                val next = values[(values.indexOf(state.chapterSortOrder) + 1) % values.size]
+                                onSetSortOrder(next)
+                            }
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -567,7 +678,15 @@ fun LibraryScreen(
                                 .padding(horizontal = 20.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("all" to "All", "calm" to "Calm", "tense" to "Tense", "battle" to "Battle").forEach { (key, label) ->
+                            listOf(
+                                "all" to "All",
+                                "unfinished" to "Unfinished",
+                                "calm" to "Calm",
+                                "tense" to "Tense",
+                                "battle" to "Battle",
+                                "sad" to "Sad",
+                                "mystery" to "Mystery"
+                            ).forEach { (key, label) ->
                                 val active = moodFilter == key
                                 Surface(
                                     modifier = Modifier.clickable { moodFilter = key },
@@ -577,7 +696,7 @@ fun LibraryScreen(
                                 ) {
                                     Text(
                                         text = label,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                                         color = if (active) Color.Black else TextPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
@@ -588,28 +707,30 @@ fun LibraryScreen(
                         Spacer(Modifier.height(6.dp))
                     }
 
-                    items(filtered, key = { it.id }) { ch ->
+                    items(filteredWithSnippets, key = { it.first.id }) { (ch, snippet) ->
+                        var rowMenuOpen by remember(ch.id) { mutableStateOf(false) }
                         val isActive = ch.id == state.currentChapter?.id
                         val doneLine = state.chapterProgress[ch.id] ?: 0
                         val pct = if (ch.lineCount > 0) (doneLine.toFloat() / ch.lineCount.toFloat()).coerceIn(0f, 1f) else 0f
+                        val isDone = pct >= 0.98f
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onSelectChapter(ch) }
                                 .background(if (isActive) Color(0x18FFFFFF) else Color.Transparent)
-                                .padding(horizontal = 20.dp, vertical = 11.dp),
+                                .padding(start = 20.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(if (isActive) AccentOrange else CardSurface),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isActive && state.isPlaying) {
-                                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                    PlayingBars(color = Color.White, maxHeight = 16.dp, barWidth = 3.dp, isPlaying = true)
                                 } else {
-                                    Text("${ch.number}", color = if (isActive) Color.White else TextSecondary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    Text("${ch.number}", color = if (isActive) Color.White else if (isDone) AccentAmber else TextSecondary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                 }
                             }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -617,7 +738,7 @@ fun LibraryScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     MoodDot(ch.dominantBgm)
                                     Text(
-                                        text = "Ep ${ch.number} • ${ch.dominantBgm.replaceFirstChar { it.uppercase() }} • ${ch.lineCount} lines" +
+                                        text = "Ep ${ch.number} • ${formatDurationEstimate(ch.totalChars, state.globalSpeed)} • ${ch.lineCount} lines" +
                                             if (pct > 0f) " • ${(pct * 100).toInt()}%" else "",
                                         color = TextMuted,
                                         fontSize = 11.5.sp,
@@ -625,13 +746,46 @@ fun LibraryScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                if (!snippet.isNullOrBlank()) {
+                                    Text(
+                                        text = snippet,
+                                        color = AccentAmber.copy(alpha = 0.85f),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                            Icon(
-                                if (pct >= 0.98f) Icons.Rounded.CheckCircle else Icons.Rounded.PlayArrow,
-                                contentDescription = "Play",
-                                tint = if (pct >= 0.98f) AccentAmber else if (isActive) Color.White else TextMuted,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            if (isDone) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = "Completed", tint = SuccessGreen, modifier = Modifier.size(18.dp))
+                            }
+                            Box {
+                                IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Episode Options", tint = TextMuted, modifier = Modifier.size(18.dp))
+                                }
+                                DropdownMenu(
+                                    expanded = rowMenuOpen,
+                                    onDismissRequest = { rowMenuOpen = false },
+                                    modifier = Modifier.background(CardElevated)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Mark Complete", color = TextPrimary, fontSize = 13.sp) },
+                                        leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(18.dp)) },
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            onMarkChapterCompleted(ch)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Reset Progress", color = TextPrimary, fontSize = 13.sp) },
+                                        leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            onResetChapterProgress(ch)
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -639,7 +793,7 @@ fun LibraryScreen(
         }
     }
 
-    // Novel Details & Smart ZIP Update Modal Sheet (opened by tapping "About this novel / Read more")
+    // Novel Details Modal Sheet
     if (showDetailsSheet && activeAlbum != null) {
         ModalBottomSheet(
             onDismissRequest = { showDetailsSheet = false },
@@ -662,6 +816,12 @@ fun LibraryScreen(
                             Text(activeAlbum.author, color = AccentAmber, fontSize = 12.5.sp)
                         }
                     }
+                    IconButton(onClick = {
+                        showDetailsSheet = false
+                        showEditMetaDialog = true
+                    }) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "Edit Info", tint = AccentAmber)
+                    }
                 }
 
                 if (activeAlbum.description.isNotBlank()) {
@@ -676,13 +836,13 @@ fun LibraryScreen(
                 }
                 DetailRow("Episodes", "${activeAlbum.chapterCount}")
                 DetailRow("Completed", "$completedCount / ${state.chapters.size} episodes")
+                DetailRow("Glossary Terms", "${state.glossaryEntries.size} lore • ${state.glossaryRules.size} rules")
+                DetailRow("Bookmarks", "$activeAlbumBookmarksCount saved")
                 DetailRow("BGM Groups", activeAlbum.bgmGroups.entries.joinToString { "${it.key} (${it.value})" }.ifBlank { "None" })
                 DetailRow("SFX Cues", activeAlbum.sfxCues.joinToString().ifBlank { "None" })
-                DetailRow("Glossary Rules", "${state.glossaryRules.size}")
 
                 Spacer(Modifier.height(4.dp))
 
-                // Smart ZIP Update button (non-destructive merge)
                 Button(
                     onClick = {
                         showDetailsSheet = false
@@ -707,7 +867,7 @@ fun LibraryScreen(
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
                     ) {
-                        Text("+ Add Chapters", color = Color.Black, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text("+ Add Files", color = Color.Black, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
                         onClick = {
@@ -725,8 +885,7 @@ fun LibraryScreen(
                 OutlinedButton(
                     onClick = {
                         showDetailsSheet = false
-                        showStoryPage = false
-                        onDeleteAlbum(activeAlbum)
+                        confirmDeleteAlbum = activeAlbum
                     },
                     modifier = Modifier.fillMaxWidth().height(42.dp),
                     shape = RoundedCornerShape(50),
@@ -737,6 +896,113 @@ fun LibraryScreen(
             }
         }
     }
+
+    // Edit Novel Metadata Dialog
+    if (showEditMetaDialog && activeAlbum != null) {
+        var title by remember(activeAlbum.id) { mutableStateOf(activeAlbum.title) }
+        var author by remember(activeAlbum.id) { mutableStateOf(activeAlbum.author) }
+        var description by remember(activeAlbum.id) { mutableStateOf(activeAlbum.description) }
+        AlertDialog(
+            onDismissRequest = { showEditMetaDialog = false },
+            containerColor = DeepSurface,
+            title = { Text("Edit Novel Details", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = title, onValueChange = { title = it }, singleLine = true, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = author, onValueChange = { author = it }, singleLine = true, label = { Text("Author") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Synopsis") }, minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateAlbumMeta(title, author, description)
+                        showEditMetaDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditMetaDialog = false }) { Text("Cancel", color = TextSecondary) }
+            }
+        )
+    }
+
+    // Delete Novel Confirmation Dialog
+    confirmDeleteAlbum?.let { album ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAlbum = null },
+            containerColor = DeepSurface,
+            title = { Text("Remove Novel?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text("Permanently remove \"${album.title}\" and its imported chapters, BGM, SFX, and glossary from this device?", color = TextSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDeleteAlbum = null
+                        showStoryPage = false
+                        onDeleteAlbum(album)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MoodBattle, contentColor = Color.White)
+                ) { Text("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteAlbum = null }) { Text("Cancel", color = TextSecondary) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun HomeQuickChip(
+    icon: ImageVector,
+    label: String,
+    badge: String?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier.height(48.dp).clickable { onClick() },
+        shape = RoundedCornerShape(14.dp),
+        color = CardSurface,
+        border = BorderStroke(0.75.dp, GlassStroke)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp))
+            Text(label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (!badge.isNullOrBlank()) {
+                Surface(shape = RoundedCornerShape(50), color = AccentOrange.copy(alpha = 0.22f)) {
+                    Text(badge, color = AccentAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryActionPill(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.clickable { onClick() },
+        shape = RoundedCornerShape(50),
+        color = CardSurface,
+        border = BorderStroke(0.75.dp, GlassStroke)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(15.dp))
+            Text(label, color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
 }
 
 @Composable
@@ -744,7 +1010,7 @@ private fun SectionHeader(title: String, actionLabel: String? = null, onAction: 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 10.dp),
+            .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -806,21 +1072,12 @@ private fun DetailRow(label: String, value: String) {
 
 @Composable
 private fun MoodDot(mood: String) {
-    val color = when (mood.lowercase()) {
-        "battle" -> MoodBattle
-        "tense" -> MoodTense
-        else -> MoodCalm
-    }
-    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(color))
+    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(moodColorFor(mood)))
 }
 
 @Composable
 fun MoodPill(mood: String) {
-    val color = when (mood.lowercase()) {
-        "battle" -> MoodBattle
-        "tense" -> MoodTense
-        else -> MoodCalm
-    }
+    val color = moodColorFor(mood)
     Surface(
         shape = RoundedCornerShape(50),
         color = color.copy(alpha = 0.16f),

@@ -43,13 +43,60 @@ data class BookmarkItem(
     val chapterTitle: String,
     val lineIndex: Int,
     val text: String,
-    val roleCode: String
+    val roleCode: String,
+    val albumId: String = "",
+    val createdAt: Long = 0L,
+    val note: String = ""
 )
 
 data class GlossaryRule(
     val find: String,
     val replace: String
 )
+
+enum class GlossaryCategory(val label: String) {
+    CHARACTER("Character"),
+    PLACE("Place"),
+    CULTIVATION("Cultivation"),
+    TERM("Term"),
+    ITEM("Item"),
+    OTHER("Other");
+
+    companion object {
+        fun fromRaw(raw: String): GlossaryCategory = when (raw.trim().lowercase()) {
+            "character", "char", "person", "hero", "villain", "npc", "characters" -> CHARACTER
+            "place", "location", "world", "city", "sect", "academy", "places", "realm" -> PLACE
+            "cultivation", "technique", "skill", "rank", "level", "realm_rank", "martial", "power" -> CULTIVATION
+            "item", "weapon", "artifact", "pill", "treasure", "items" -> ITEM
+            "term", "concept", "glossary", "terms", "misc" -> TERM
+            else -> OTHER
+        }
+    }
+}
+
+data class GlossaryEntry(
+    val id: String,
+    val term: String,
+    val alias: String = "",
+    val category: GlossaryCategory = GlossaryCategory.TERM,
+    val description: String = "",
+    val pronunciation: String = ""
+)
+
+data class GlossaryMatch(
+    val chapterId: String,
+    val chapterNumber: Int,
+    val chapterTitle: String,
+    val lineIndex: Int,
+    val text: String,
+    val roleCode: String
+)
+
+enum class ChapterSortOrder(val label: String) {
+    NUMBER_ASC("Ep 1 → N"),
+    NUMBER_DESC("Latest First"),
+    UNFINISHED_FIRST("Unfinished")
+}
 
 data class AuditReport(
     val chaptersScanned: Int = 0,
@@ -87,6 +134,7 @@ data class Chapter(
     val albumId: String = ""
 ) {
     val lineCount: Int get() = lines.size
+    val totalChars: Int get() = lines.sumOf { it.text.length }
 }
 
 data class AlbumPack(
@@ -100,7 +148,8 @@ data class AlbumPack(
     val bgmTracks: List<String> = emptyList(),
     val bgmGroups: Map<String, Int> = emptyMap(),
     val sfxCues: List<String> = emptyList(),
-    val chapterCount: Int = 0
+    val chapterCount: Int = 0,
+    val glossaryCount: Int = 0
 )
 
 data class ImportSummary(
@@ -108,7 +157,8 @@ data class ImportSummary(
     val chaptersAdded: Int,
     val bgmAdded: Int,
     val sfxAdded: Int,
-    val hasCover: Boolean
+    val hasCover: Boolean,
+    val glossaryAdded: Int = 0
 )
 
 data class TtsVoiceInfo(
@@ -130,16 +180,24 @@ data class PlayerUiState(
     val ttsStatusText: String = "Initializing Hindi TTS...",
     val preloadedAhead: Int = 0,
     val preloadedChaptersCount: Int = 0,
+    val preloadCacheBytes: Long = 0L,
     val isPreloadingActive: Boolean = false,
     val preloadEnabled: Boolean = true,
     val wakeLockEnabled: Boolean = true,
     val isBatteryUnrestricted: Boolean = false,
     val sleepTimerRemainingMin: Int = 0,
+    val sleepTimerEndOfChapter: Boolean = false,
     val activeBgm: String = "calm",
+    val activeSfxCues: List<String> = emptyList(),
     val bgmEnabled: Boolean = true,
     val bgmVolume: Float = 0.22f,
     val sfxEnabled: Boolean = true,
     val globalSpeed: Float = 1.0f,
+    val applyGlossaryLive: Boolean = true,
+    val linePauseMs: Int = 180,
+    val autoNextChapter: Boolean = true,
+    val scriptFontSizeSp: Float = 18f,
+    val chapterSortOrder: ChapterSortOrder = ChapterSortOrder.NUMBER_ASC,
     val searchQuery: String = "",
     val availableVoices: List<TtsVoiceInfo> = emptyList(),
     val castConfigs: Map<SpeakerRole, CastVoiceConfig> = mapOf(
@@ -149,9 +207,12 @@ data class PlayerUiState(
     ),
     val chapterProgress: Map<String, Int> = emptyMap(),
     val glossaryRules: List<GlossaryRule> = emptyList(),
+    val glossaryEntries: List<GlossaryEntry> = emptyList(),
+    val glossaryRuleHits: Map<String, Int> = emptyMap(),
     val bookmarks: List<BookmarkItem> = emptyList(),
     val auditReport: AuditReport? = null,
     val lastImportSummary: ImportSummary? = null,
+    val toastMessage: String? = null,
     val infoMessage: String? = null,
     val errorMessage: String? = null
 ) {
@@ -163,4 +224,11 @@ data class PlayerUiState(
 
     val currentLine: DialogueLine?
         get() = currentChapter?.lines?.getOrNull(currentLineIndex)
+
+    val isCurrentLineBookmarked: Boolean
+        get() {
+            val ch = currentChapter ?: return false
+            val key = "${ch.id}__${currentLineIndex}"
+            return bookmarks.any { it.id == key }
+        }
 }

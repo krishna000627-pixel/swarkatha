@@ -39,6 +39,29 @@ class PrefsStore(context: Context) {
         get() = prefs.getBoolean("wakelock_enabled", true)
         set(value) = prefs.edit().putBoolean("wakelock_enabled", value).apply()
 
+    var applyGlossaryLive: Boolean
+        get() = prefs.getBoolean("apply_glossary_live", true)
+        set(value) = prefs.edit().putBoolean("apply_glossary_live", value).apply()
+
+    var linePauseMs: Int
+        get() = prefs.getInt("line_pause_ms", 180).coerceIn(0, 1200)
+        set(value) = prefs.edit().putInt("line_pause_ms", value.coerceIn(0, 1200)).apply()
+
+    var autoNextChapter: Boolean
+        get() = prefs.getBoolean("auto_next_chapter", true)
+        set(value) = prefs.edit().putBoolean("auto_next_chapter", value).apply()
+
+    var scriptFontSizeSp: Float
+        get() = prefs.getFloat("script_font_size_sp", 18f).coerceIn(13f, 26f)
+        set(value) = prefs.edit().putFloat("script_font_size_sp", value.coerceIn(13f, 26f)).apply()
+
+    var chapterSortOrder: ChapterSortOrder
+        get() {
+            val raw = prefs.getString("chapter_sort_order", ChapterSortOrder.NUMBER_ASC.name)
+            return ChapterSortOrder.entries.firstOrNull { it.name == raw } ?: ChapterSortOrder.NUMBER_ASC
+        }
+        set(value) = prefs.edit().putString("chapter_sort_order", value.name).apply()
+
     fun getLastChapterForAlbum(albumId: String): String? =
         prefs.getString("last_chapter_album_$albumId", null)
 
@@ -95,7 +118,7 @@ class PrefsStore(context: Context) {
                 val r = obj.optString("replace", "").trim()
                 if (f.isNotEmpty()) list.add(GlossaryRule(f, r))
             }
-            if (list.isEmpty()) ManifestTools.DEFAULT_GLOSSARY else list
+            list
         }.getOrDefault(ManifestTools.DEFAULT_GLOSSARY)
     }
 
@@ -125,7 +148,10 @@ class PrefsStore(context: Context) {
                             chapterTitle = o.optString("chapterTitle", ""),
                             lineIndex = o.optInt("lineIndex", 0),
                             text = o.optString("text", ""),
-                            roleCode = o.optString("roleCode", "N")
+                            roleCode = o.optString("roleCode", "N"),
+                            albumId = o.optString("albumId", chId.substringBefore("__", "")),
+                            createdAt = o.optLong("createdAt", 0L),
+                            note = o.optString("note", "")
                         )
                     )
                 }
@@ -146,6 +172,9 @@ class PrefsStore(context: Context) {
                     .put("lineIndex", it.lineIndex)
                     .put("text", it.text)
                     .put("roleCode", it.roleCode)
+                    .put("albumId", it.albumId)
+                    .put("createdAt", it.createdAt)
+                    .put("note", it.note)
             )
         }
         prefs.edit().putString("bookmarks_json", arr.toString()).apply()

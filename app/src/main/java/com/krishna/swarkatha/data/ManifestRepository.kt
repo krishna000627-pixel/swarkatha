@@ -33,6 +33,36 @@ class ManifestRepository(private val context: Context) {
 
     fun getAlbumDir(albumId: String): File = File(albumsRoot, albumId)
 
+    fun loadGlossaryEntries(albumId: String): List<GlossaryEntry> {
+        val file = File(File(albumsRoot, albumId), "glossary.json")
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            ManifestTools.parseGlossaryEntriesJson(file.readText(Charsets.UTF_8))
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveGlossaryEntries(albumId: String, entries: List<GlossaryEntry>) {
+        val dir = File(albumsRoot, albumId).apply { mkdirs() }
+        val file = File(dir, "glossary.json")
+        runCatching {
+            file.writeText(ManifestTools.serializeGlossaryEntries(entries), Charsets.UTF_8)
+        }
+    }
+
+    fun updateAlbumMeta(albumId: String, title: String, author: String, description: String): AlbumPack? {
+        val dir = File(albumsRoot, albumId)
+        if (!dir.exists()) return null
+        val metaFile = File(dir, "album.json")
+        val existing = runCatching {
+            if (metaFile.exists()) JSONObject(metaFile.readText(Charsets.UTF_8)) else JSONObject()
+        }.getOrDefault(JSONObject())
+        if (title.isNotBlank()) existing.put("title", title.trim())
+        existing.put("author", author.trim())
+        existing.put("description", description.trim())
+        metaFile.writeText(existing.toString(2), Charsets.UTF_8)
+        return readAlbumMeta(dir)
+    }
+
     fun importBgmToGroup(albumId: String, groupName: String, uris: List<Uri>): Int {
         if (uris.isEmpty()) return 0
         val safeGroup = sanitizeId(groupName.ifBlank { "calm" })
@@ -54,7 +84,7 @@ class ManifestRepository(private val context: Context) {
         return added
     }
 
-        fun deleteAlbum(albumId: String) {
+    fun deleteAlbum(albumId: String) {
         runCatching { File(albumsRoot, albumId).deleteRecursively() }
     }
 
@@ -95,6 +125,7 @@ class ManifestRepository(private val context: Context) {
         var chAdded = 0
         var bgmAdded = 0
         var sfxAdded = 0
+        var glossaryAdded = 0
         var coverAdded = false
 
         for (uri in uris) {
@@ -108,12 +139,15 @@ class ManifestRepository(private val context: Context) {
                         chAdded += sub.chapters
                         bgmAdded += sub.bgm
                         sfxAdded += sub.sfx
+                        glossaryAdded += sub.glossary
                         if (sub.cover) coverAdded = true
                     }
                     lower.endsWith(".json") -> {
                         val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@runCatching
                         if (lower == "album.json") {
                             File(dir, "album.json").writeText(text, Charsets.UTF_8)
+                        } else if (lower == "glossary.json" || lower == "lore.json" || lower == "terms.json") {
+                            glossaryAdded += mergeGlossaryJson(dir, text)
                         } else if (parseChapterJson(safeName, text, albumId) != null) {
                             File(chDir, safeName).writeText(text, Charsets.UTF_8)
                             chAdded++
@@ -140,7 +174,7 @@ class ManifestRepository(private val context: Context) {
 
         ensureAlbumJson(dir, firstName.substringBeforeLast('.').replace('_', ' ').ifBlank { "Imported Album" })
         val meta = readAlbumMeta(dir) ?: return null
-        return ImportSummary(meta, chAdded, bgmAdded, sfxAdded, coverAdded || meta.coverPath != null)
+        return ImportSummary(meta, chAdded, bgmAdded, sfxAdded, coverAdded || meta.coverPath != null, glossaryAdded)
     }
 
     private fun importZipPack(uri: Uri, zipDisplayName: String): ImportSummary? {
@@ -154,15 +188,16 @@ class ManifestRepository(private val context: Context) {
         val counts = importZipIntoDir(uri, dir, chDir, bgmDir, sfxDir)
         ensureAlbumJson(dir, rawTitle)
         val meta = readAlbumMeta(dir) ?: return null
-        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover || meta.coverPath != null)
+        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover || meta.coverPath != null, counts.glossary)
     }
 
-    private data class ZipCounts(val chapters: Int, val bgm: Int, val sfx: Int, val cover: Boolean)
+    private data class ZipCounts(val chapters: Int, val bgm: Int, val sfx: Int, val cover: Boolean, val glossary: Int = 0)
 
     private fun importZipIntoDir(uri: Uri, rootDir: File, chDir: File, bgmDir: File, sfxDir: File): ZipCounts {
         var chapters = 0
         var bgm = 0
         var sfx = 0
+        var glossary = 0
         var cover = false
 
         runCatching {
@@ -180,6 +215,10 @@ class ManifestRepository(private val context: Context) {
                                 lowerBase == "album.json" -> {
                                     val incomingRaw = zis.readBytes().toString(Charsets.UTF_8)
                                     mergeAlbumJson(File(rootDir, "album.json"), incomingRaw)
+                                }
+                                lowerBase == "glossary.json" || lowerBase == "lore.json" || lowerBase == "terms.json" -> {
+                                    val incomingRaw = zis.readBytes().toString(Charsets.UTF_8)
+                                    glossary += mergeGlossaryJson(rootDir, incomingRaw)
                                 }
                                 lowerBase.endsWith(".json") -> {
                                     val raw = zis.readBytes().toString(Charsets.UTF_8)
@@ -225,7 +264,37 @@ class ManifestRepository(private val context: Context) {
                 }
             }
         }
-        return ZipCounts(chapters, bgm, sfx, cover)
+        return ZipCounts(chapters, bgm, sfx, cover, glossary)
+    }
+
+    private fun mergeGlossaryJson(rootDir: File, incomingRaw: String): Int {
+        val incoming = ManifestTools.parseGlossaryEntriesJson(incomingRaw)
+        if (incoming.isEmpty()) return 0
+        val file = File(rootDir, "glossary.json")
+        val existing = runCatching {
+            if (file.exists()) ManifestTools.parseGlossaryEntriesJson(file.readText(Charsets.UTF_8)) else emptyList()
+        }.getOrDefault(emptyList())
+        val merged = LinkedHashMap<String, GlossaryEntry>()
+        existing.forEach { merged[it.term.lowercase()] = it }
+        var addedOrUpdated = 0
+        incoming.forEach { inc ->
+            val key = inc.term.lowercase()
+            val prev = merged[key]
+            if (prev == null) {
+                merged[key] = inc
+                addedOrUpdated++
+            } else {
+                merged[key] = prev.copy(
+                    alias = inc.alias.ifBlank { prev.alias },
+                    category = if (inc.category != GlossaryCategory.OTHER) inc.category else prev.category,
+                    description = inc.description.ifBlank { prev.description },
+                    pronunciation = inc.pronunciation.ifBlank { prev.pronunciation }
+                )
+                addedOrUpdated++
+            }
+        }
+        file.writeText(ManifestTools.serializeGlossaryEntries(merged.values.toList()), Charsets.UTF_8)
+        return addedOrUpdated
     }
 
     private fun mergeAlbumJson(targetFile: File, incomingRaw: String) {
@@ -253,7 +322,7 @@ class ManifestRepository(private val context: Context) {
         val sfxDir = File(dir, "sfx").apply { mkdirs() }
         val counts = importZipIntoDir(uri, dir, chDir, bgmDir, sfxDir)
         val meta = readAlbumMeta(dir) ?: return null
-        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover)
+        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover, counts.glossary)
     }
 
     private fun ensureAlbumJson(dir: File, fallbackTitle: String) {
@@ -311,6 +380,11 @@ class ManifestRepository(private val context: Context) {
         val chDir = File(dir, "chapters")
         val chCount = chDir.listFiles()?.count { it.isFile && it.extension.equals("json", true) } ?: 0
 
+        val glossaryFile = File(dir, "glossary.json")
+        val glossaryCount = if (glossaryFile.exists()) {
+            runCatching { ManifestTools.parseGlossaryEntriesJson(glossaryFile.readText(Charsets.UTF_8)).size }.getOrDefault(0)
+        } else 0
+
         return AlbumPack(
             id = dir.name,
             title = title,
@@ -322,7 +396,8 @@ class ManifestRepository(private val context: Context) {
             bgmTracks = bgmTracks,
             bgmGroups = bgmGroupsMap,
             sfxCues = sfxCues,
-            chapterCount = chCount
+            chapterCount = chCount,
+            glossaryCount = glossaryCount
         )
     }
 

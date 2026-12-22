@@ -36,3 +36,22 @@ val FemaleColor = Color(0xFFF472B6)      // Rose for F:
 val MoodCalm = Color(0xFF38BDF8)
 val MoodTense = Color(0xFFC084FC)
 val MoodBattle = Color(0xFFFB7185)
+val MoodSad = Color(0xFF60A5FA)
+val MoodMystery = Color(0xFFA78BFA)
+
+// Status & Glossary category colors
+val SuccessGreen = Color(0xFF34D399)
+val CatCharacter = Color(0xFFFBBF24)
+val CatPlace = Color(0xFF38BDF8)
+val CatCultivation = Color(0xFFC084FC)
+val CatTerm = Color(0xFF818CF8)
+val CatItem = Color(0xFF34D399)
+val CatOther = Color(0xFF94A3B8)
+
+fun moodColorFor(mood: String): Color = when (mood.lowercase().trim()) {
+    "battle" -> MoodBattle
+    "tense" -> MoodTense
+    "sad" -> MoodSad
+    "mystery" -> MoodMystery
+    else -> MoodCalm
+}
