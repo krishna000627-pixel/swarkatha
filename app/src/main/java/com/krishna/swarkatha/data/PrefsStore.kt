@@ -39,10 +39,21 @@ class PrefsStore(context: Context) {
         get() = prefs.getBoolean("wakelock_enabled", true)
         set(value) = prefs.edit().putBoolean("wakelock_enabled", value).apply()
 
+    fun getLastChapterForAlbum(albumId: String): String? =
+        prefs.getString("last_chapter_album_$albumId", null)
+
+    fun setLastChapterForAlbum(albumId: String, chapterId: String) {
+        prefs.edit()
+            .putString("last_album_id", albumId)
+            .putString("last_chapter_id", chapterId)
+            .putString("last_chapter_album_$albumId", chapterId)
+            .commit()
+    }
+
     fun getChapterLine(chapterId: String): Int = prefs.getInt("progress_$chapterId", 0)
 
     fun setChapterLine(chapterId: String, lineIndex: Int) {
-        prefs.edit().putInt("progress_$chapterId", lineIndex).commit()
+        prefs.edit().putInt("progress_$chapterId", lineIndex.coerceAtLeast(0)).apply()
     }
 
     fun commitPlaybackState(albumId: String?, chapterId: String?, lineIndex: Int) {
@@ -51,6 +62,9 @@ class PrefsStore(context: Context) {
         if (chapterId != null) {
             e.putString("last_chapter_id", chapterId)
             e.putInt("progress_$chapterId", lineIndex.coerceAtLeast(0))
+            if (albumId != null) {
+                e.putString("last_chapter_album_$albumId", chapterId)
+            }
         }
         e.commit()
     }

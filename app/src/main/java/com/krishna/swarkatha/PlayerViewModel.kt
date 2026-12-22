@@ -18,6 +18,7 @@ import com.krishna.swarkatha.audio.MultiVoiceTtsEngine
 import com.krishna.swarkatha.audio.PlaybackNotificationService
 import com.krishna.swarkatha.data.BookmarkItem
 import com.krishna.swarkatha.data.CastVoiceConfig
+import com.krishna.swarkatha.data.Chapter
 import com.krishna.swarkatha.data.GlossaryRule
 import com.krishna.swarkatha.data.ManifestRepository
 import com.krishna.swarkatha.data.ManifestTools
@@ -56,6 +57,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var isPreloadEngineReady = false
     private val MAX_PRELOAD_CHAPTERS = 10
     private var sleepTimerJob: Job? = null
+    private var loadAlbumJob: Job? = null
+    private val chaptersCache = HashMap<String, List<Chapter>>()
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -93,29 +96,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         ContextCompat.registerReceiver(application, mediaReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
-        val albums = repo.loadAlbums()
-        val initialAlbum = albums.firstOrNull { it.id == prefs.lastAlbumId } ?: albums.firstOrNull { it.id == prefs.lastChapterId?.substringBefore("__") } ?: albums.firstOrNull()
-        val chapters = initialAlbum?.let { repo.loadChapters(it.id) }.orEmpty()
-        initialAlbum?.let { bgmSfx.loadAlbumAudio(it.bgmDirPath, it.sfxDirPath) }
-
-        val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
-        val startChId = prefs.lastChapterId?.takeIf { id -> chapters.any { it.id == id } } ?: chapters.firstOrNull()?.id
-        val startLine = startChId?.let { progress[it] } ?: 0
-        val startBgm = chapters.firstOrNull { it.id == startChId }?.dominantBgm ?: "calm"
-
         val cast = mapOf(
             SpeakerRole.N to prefs.getCastConfig(SpeakerRole.N),
             SpeakerRole.M to prefs.getCastConfig(SpeakerRole.M),
             SpeakerRole.F to prefs.getCastConfig(SpeakerRole.F)
         )
 
+        // Emit lightweight state immediately so UI opens instantaneously
         _state.value = PlayerUiState(
-            albums = albums,
-            selectedAlbumId = initialAlbum?.id,
-            chapters = chapters,
-            currentChapterId = startChId,
-            currentLineIndex = startLine,
-            activeBgm = startBgm,
             bgmEnabled = prefs.bgmEnabled,
             bgmVolume = prefs.bgmVolume,
             sfxEnabled = prefs.sfxEnabled,
@@ -124,11 +112,38 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             wakeLockEnabled = prefs.wakeLockEnabled,
             isBatteryUnrestricted = checkBatteryUnrestricted(),
             castConfigs = cast,
-            chapterProgress = progress,
             glossaryRules = prefs.loadGlossary(),
             bookmarks = prefs.loadBookmarks()
         )
-        indexExistingPreloadFiles()
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val albums = repo.loadAlbums()
+            val initialAlbum = albums.firstOrNull { it.id == prefs.lastAlbumId }
+                ?: albums.firstOrNull { it.id == prefs.lastChapterId?.substringBefore("__") }
+                ?: albums.firstOrNull()
+            _state.update { it.copy(albums = albums, selectedAlbumId = initialAlbum?.id) }
+            if (initialAlbum != null) {
+                val chapters = loadChaptersCached(initialAlbum.id)
+                bgmSfx.loadAlbumAudio(initialAlbum.bgmDirPath, initialAlbum.sfxDirPath)
+                val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
+                val startChId = resolveSavedChapterId(initialAlbum.id, chapters)
+                val startLine = startChId?.let { progress[it] } ?: 0
+                val startBgm = chapters.firstOrNull { it.id == startChId }?.dominantBgm ?: "calm"
+                _state.update {
+                    it.copy(
+                        albums = albums,
+                        selectedAlbumId = initialAlbum.id,
+                        chapters = chapters,
+                        currentChapterId = startChId,
+                        currentLineIndex = startLine,
+                        activeBgm = startBgm,
+                        chapterProgress = progress
+                    )
+                }
+            }
+            indexExistingPreloadFiles()
+            if (_state.value.preloadEnabled) pumpPreloadQueue()
+        }
     }
 
     private fun checkBatteryUnrestricted(): Boolean {
@@ -164,6 +179,41 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 acquire(60 * 60 * 1000L)
             }
         }
+    }
+
+    private fun loadChaptersCached(albumId: String, forceReload: Boolean = false): List<Chapter> {
+        if (!forceReload) {
+            synchronized(chaptersCache) {
+                chaptersCache[albumId]?.let { return it }
+            }
+        }
+        val loaded = repo.loadChapters(albumId)
+        synchronized(chaptersCache) {
+            chaptersCache[albumId] = loaded
+        }
+        return loaded
+    }
+
+    private fun invalidateAlbumCache(albumId: String? = null) {
+        synchronized(chaptersCache) {
+            if (albumId == null) chaptersCache.clear() else chaptersCache.remove(albumId)
+        }
+    }
+
+    private fun resolveSavedChapterId(albumId: String, chapters: List<Chapter>): String? {
+        if (chapters.isEmpty()) return null
+        val perAlbum = prefs.getLastChapterForAlbum(albumId)
+        if (perAlbum != null && chapters.any { it.id == perAlbum }) return perAlbum
+        val global = prefs.lastChapterId
+        if (global != null && global.startsWith("${albumId}__") && chapters.any { it.id == global }) return global
+        // Fallback to the highest chapter that has non-zero saved line progress
+        val furthest = chapters.lastOrNull { prefs.getChapterLine(it.id) > 0 }
+        return furthest?.id ?: chapters.first().id
+    }
+
+    private fun releaseWakeLockIfIdle() {
+        val st = _state.value
+        if (!st.isPlaying && !st.isPreloadingActive) releaseWakeLock()
     }
 
     private fun releaseWakeLock() {
@@ -229,8 +279,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val chapters = st.chapters
         val curChIdx = chapters.indexOfFirst { it.id == st.currentChapter?.id }
         if (curChIdx < 0) {
-            releaseWakeLock()
             _state.update { it.copy(isPreloadingActive = false) }
+            releaseWakeLockIfIdle()
             return
         }
 
@@ -259,14 +309,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     activeSynthUtteranceId = null
                     runCatching { outFile.delete() }
                     _state.update { it.copy(isPreloadingActive = false) }
-                    releaseWakeLock()
+                    releaseWakeLockIfIdle()
                 }
                 return
             }
         }
         // All 10 chapters ahead are fully preloaded!
         _state.update { it.copy(isPreloadingActive = false) }
-        releaseWakeLock()
+        releaseWakeLockIfIdle()
         updatePreloadBadge()
     }
 
@@ -283,8 +333,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.preloadEnabled) {
             pumpPreloadQueue()
         } else {
-            releaseWakeLock()
             _state.update { it.copy(isPreloadingActive = false) }
+            releaseWakeLockIfIdle()
         }
     }
 
@@ -303,8 +353,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             ttsEngine.stopPreload()
             activeSynthKey = null
             activeSynthUtteranceId = null
-            releaseWakeLock()
             _state.update { it.copy(isPreloadingActive = false) }
+            releaseWakeLockIfIdle()
         }
     }
 
@@ -332,6 +382,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
+                setWakeMode(getApplication(), PowerManager.PARTIAL_WAKE_LOCK)
                 setDataSource(file.absolutePath)
                 setOnCompletionListener {
                     if (_state.value.isPlaying) advanceLine(autoNextChapter = true)
@@ -387,21 +438,56 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val album = _state.value.albums.firstOrNull { it.id == albumId } ?: return
         pause()
         clearPreloadCache()
-        val chapters = repo.loadChapters(album.id)
-        bgmSfx.loadAlbumAudio(album.bgmDirPath, album.sfxDirPath)
-        val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
-        val firstCh = chapters.firstOrNull()
-        _state.update {
-            it.copy(
-                selectedAlbumId = album.id,
-                chapters = chapters,
-                currentChapterId = firstCh?.id,
-                currentLineIndex = firstCh?.let { c -> progress[c.id] } ?: 0,
-                activeBgm = firstCh?.dominantBgm ?: "calm",
-                chapterProgress = progress
-            )
+        prefs.lastAlbumId = album.id
+        loadAlbumJob?.cancel()
+
+        // Fast path: if already cached in memory, switch instantaneously!
+        val cached = synchronized(chaptersCache) { chaptersCache[album.id] }
+        if (cached != null) {
+            val progress = cached.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
+            val resumeChId = resolveSavedChapterId(album.id, cached)
+            val resumeLine = resumeChId?.let { progress[it] } ?: 0
+            val resumeCh = cached.firstOrNull { it.id == resumeChId }
+            if (resumeChId != null) prefs.setLastChapterForAlbum(album.id, resumeChId)
+            _state.update {
+                it.copy(
+                    selectedAlbumId = album.id,
+                    chapters = cached,
+                    currentChapterId = resumeChId,
+                    currentLineIndex = resumeLine,
+                    activeBgm = resumeCh?.lines?.getOrNull(resumeLine)?.bgm ?: resumeCh?.dominantBgm ?: "calm",
+                    chapterProgress = progress
+                )
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                bgmSfx.loadAlbumAudio(album.bgmDirPath, album.sfxDirPath)
+            }
+            if (_state.value.preloadEnabled) pumpPreloadQueue()
+            return
         }
-        if (_state.value.preloadEnabled) pumpPreloadQueue()
+
+        _state.update { it.copy(selectedAlbumId = album.id, isImporting = true) }
+        loadAlbumJob = viewModelScope.launch(Dispatchers.IO) {
+            val chapters = loadChaptersCached(album.id)
+            bgmSfx.loadAlbumAudio(album.bgmDirPath, album.sfxDirPath)
+            val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
+            val resumeChId = resolveSavedChapterId(album.id, chapters)
+            val resumeLine = resumeChId?.let { progress[it] } ?: 0
+            val resumeCh = chapters.firstOrNull { it.id == resumeChId }
+            if (resumeChId != null) prefs.setLastChapterForAlbum(album.id, resumeChId)
+            _state.update {
+                it.copy(
+                    isImporting = false,
+                    selectedAlbumId = album.id,
+                    chapters = chapters,
+                    currentChapterId = resumeChId,
+                    currentLineIndex = resumeLine,
+                    activeBgm = resumeCh?.lines?.getOrNull(resumeLine)?.bgm ?: resumeCh?.dominantBgm ?: "calm",
+                    chapterProgress = progress
+                )
+            }
+            if (_state.value.preloadEnabled) pumpPreloadQueue()
+        }
     }
 
     fun updateActiveAlbumFromZip(uri: Uri) {
@@ -411,7 +497,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val summary = repo.updateAlbumFromZip(albumId, uri)
             if (summary != null) {
                 val albums = repo.loadAlbums()
-                val chapters = repo.loadChapters(albumId)
+                val chapters = loadChaptersCached(albumId, forceReload = true)
                 val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
                 val updatedAlbum = albums.firstOrNull { it.id == albumId }
                 updatedAlbum?.let { bgmSfx.loadAlbumAudio(it.bgmDirPath, it.sfxDirPath) }
@@ -443,6 +529,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteAlbum(albumId: String) {
         pause()
         clearPreloadCache()
+        invalidateAlbumCache(albumId)
         repo.deleteAlbum(albumId)
         val albums = repo.loadAlbums()
         val next = albums.firstOrNull()
@@ -467,7 +554,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val summary = repo.importPackUris(uris, targetAlbumId = targetId)
             val albums = repo.loadAlbums()
             val activeAlbum = summary?.album ?: albums.firstOrNull()
-            val chapters = activeAlbum?.let { repo.loadChapters(it.id) }.orEmpty()
+            val chapters = activeAlbum?.let { loadChaptersCached(it.id, forceReload = true) }.orEmpty()
             val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
 
             if (activeAlbum != null) {
@@ -479,9 +566,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     albums = albums,
                     selectedAlbumId = activeAlbum?.id,
                     chapters = chapters,
-                    currentChapterId = chapters.firstOrNull()?.id,
-                    currentLineIndex = chapters.firstOrNull()?.let { c -> progress[c.id] } ?: 0,
-                    activeBgm = chapters.firstOrNull()?.dominantBgm ?: "calm",
+                    currentChapterId = activeAlbum?.let { resolveSavedChapterId(it.id, chapters) } ?: chapters.firstOrNull()?.id,
+                    currentLineIndex = (activeAlbum?.let { resolveSavedChapterId(it.id, chapters) } ?: chapters.firstOrNull()?.id)?.let { cid -> progress[cid] } ?: 0,
+                    activeBgm = chapters.firstOrNull { it.id == (activeAlbum?.let { a -> resolveSavedChapterId(a.id, chapters) } ?: chapters.firstOrNull()?.id) }?.dominantBgm ?: "calm",
                     chapterProgress = progress,
                     lastImportSummary = summary,
                     errorMessage = if (summary == null) "Could not read pack. Use a .zip or ch_XXX.json files." else null
@@ -504,7 +591,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun selectChapter(chapterId: String, startPlaying: Boolean = true) {
         val target = _state.value.chapters.firstOrNull { it.id == chapterId } ?: return
         val savedLine = (_state.value.chapterProgress[chapterId] ?: 0).coerceIn(0, (target.lineCount - 1).coerceAtLeast(0))
-        prefs.lastChapterId = chapterId
+        val curAlbumId = _state.value.selectedAlbumId
+        if (curAlbumId != null) prefs.setLastChapterForAlbum(curAlbumId, chapterId) else prefs.lastChapterId = chapterId
         _state.update {
             it.copy(
                 currentChapterId = chapterId,
@@ -524,6 +612,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun play() {
         if (_state.value.currentChapter == null) return
         _state.update { it.copy(isPlaying = true) }
+        acquireWakeLock()
         speakCurrentLine()
     }
 
@@ -534,6 +623,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         ttsEngine.stopLive()
         bgmSfx.pauseBgm()
         _state.update { it.copy(isPlaying = false) }
+        releaseWakeLockIfIdle()
         syncNotification()
     }
 
@@ -586,7 +676,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val curChIdx = state.chapters.indexOfFirst { it.id == chapter.id }
             val nextCh = state.chapters.getOrNull(curChIdx + 1)
             if (nextCh != null) {
-                prefs.lastChapterId = nextCh.id
+                val curAlbumId = state.selectedAlbumId
+                if (curAlbumId != null) prefs.setLastChapterForAlbum(curAlbumId, nextCh.id) else prefs.lastChapterId = nextCh.id
                 prefs.setChapterLine(nextCh.id, 0)
                 _state.update {
                     it.copy(
@@ -680,6 +771,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             else -> 0
         }
         sleepTimerJob?.cancel()
+        loadAlbumJob?.cancel()
         _state.update { it.copy(sleepTimerRemainingMin = next) }
         if (next > 0) {
             sleepTimerJob = viewModelScope.launch {
@@ -724,7 +816,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         clearPreloadCache()
         viewModelScope.launch(Dispatchers.IO) {
             val rep = ManifestTools.fixAlbum(repo.getAlbumDir(albumId), rules)
-            val reloaded = repo.loadChapters(albumId)
+            val reloaded = loadChaptersCached(albumId, forceReload = true)
             _state.update { it.copy(chapters = reloaded, auditReport = rep, infoMessage = rep.lastFixSummary) }
         }
     }
@@ -911,6 +1003,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         persistPlaybackPositionNow()
         super.onCleared()
         sleepTimerJob?.cancel()
+        loadAlbumJob?.cancel()
         runCatching { getApplication<Application>().unregisterReceiver(mediaReceiver) }
         PlaybackNotificationService.stop(getApplication())
         releaseVoicePlayer()

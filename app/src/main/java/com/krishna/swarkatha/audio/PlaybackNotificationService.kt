@@ -7,10 +7,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -25,10 +27,16 @@ class PlaybackNotificationService : Service() {
     private var mediaSession: MediaSessionCompat? = null
     private var cachedCoverPath: String? = null
     private var cachedCoverBitmap: Bitmap? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var isCurrentlyPlaying: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SwarKatha::ServicePlaybackLock").apply {
+            setReferenceCounted(false)
+        }
         mediaSession = MediaSessionCompat(this, "SwarKathaMediaSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() = broadcastAction(ACTION_TOGGLE_PLAY)
@@ -41,9 +49,23 @@ class PlaybackNotificationService : Service() {
         }
     }
 
+    private fun updateWakeLock(playing: Boolean) {
+        runCatching {
+            val wl = wakeLock ?: return
+            if (playing) {
+                // Refresh a 2-hour partial wake lock while audio is actively playing
+                wl.acquire(2 * 60 * 60 * 1000L)
+            } else if (wl.isHeld) {
+                wl.release()
+            }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP_SERVICE -> {
+                isCurrentlyPlaying = false
+                updateWakeLock(false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -66,11 +88,31 @@ class PlaybackNotificationService : Service() {
                 val artist = intent?.getStringExtra(EXTRA_ARTIST) ?: "SwarKatha"
                 val coverPath = intent?.getStringExtra(EXTRA_COVER_PATH)
                 val isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, false) ?: false
+                isCurrentlyPlaying = isPlaying
+                updateWakeLock(isPlaying)
                 val notification = buildNotification(title, subtitle, artist, coverPath, isPlaying)
-                startForeground(NOTIFICATION_ID, notification)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
             }
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep service & playback alive when user swipes away or leaves the app while playing
+        if (!isCurrentlyPlaying) {
+            updateWakeLock(false)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun loadCoverBitmap(path: String?): Bitmap? {
@@ -200,6 +242,8 @@ class PlaybackNotificationService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        updateWakeLock(false)
+        wakeLock = null
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
