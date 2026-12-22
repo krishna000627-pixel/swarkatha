@@ -295,12 +295,6 @@ object ManifestTools {
                 .ifBlank { obj.optString("info") }
                 .ifBlank { obj.optString("summary") }
                 .trim()
-            val imageFile = obj.optString("image")
-                .ifBlank { obj.optString("portrait") }
-                .ifBlank { obj.optString("avatar") }
-                .ifBlank { obj.optString("photo") }
-                .ifBlank { obj.optString("file") }
-                .trim()
 
             val traitsArr = obj.optJSONArray("traits") ?: obj.optJSONArray("tags")
             val traits = if (traitsArr != null) {
@@ -330,12 +324,11 @@ object ManifestTools {
                 gender = gender,
                 firstAppearance = firstAppearance,
                 traits = traits,
-                description = description,
-                imageFile = imageFile
+                description = description
             )
         }
 
-        // JSON array: [{ name, alias, role, image, description, ... }]
+        // JSON array: [{ name, alias, role, description, ... }]
         runCatching {
             val arr = JSONArray(trimmed)
             val list = ArrayList<CharacterProfile>(arr.length())
@@ -404,7 +397,6 @@ object ManifestTools {
                     .put("firstAppearance", c.firstAppearance)
                     .put("traits", traitsArr)
                     .put("description", c.description)
-                    .put("image", c.imageFile)
             )
         }
         return arr.toString(2)

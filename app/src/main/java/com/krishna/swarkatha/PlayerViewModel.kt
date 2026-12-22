@@ -1396,7 +1396,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     isImporting = false,
                     albums = albums,
                     characters = chars,
-                    toastMessage = if (added > 0) "Imported $added character file(s)/entry(s)" else "No valid characters found in selection"
+                    toastMessage = if (added > 0) "Imported $added character profile(s)" else "No valid characters.json found"
                 )
             }
         }
@@ -1415,14 +1415,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            // Only write non-image-only entries to characters.json; delete the portrait image file if present
-            val jsonEntries = updated.filterNot { it.id.startsWith("c_img_") }
-            repo.saveCharacters(albumId, jsonEntries)
-            character.imagePath?.let { path ->
-                runCatching { File(path).delete() }
-            }
-            val reloaded = repo.loadCharacters(albumId)
-            _state.update { it.copy(albums = repo.loadAlbums(), characters = reloaded) }
+            repo.saveCharacters(albumId, updated)
+            _state.update { it.copy(albums = repo.loadAlbums()) }
         }
     }
 

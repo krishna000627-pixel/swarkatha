@@ -154,9 +154,7 @@ data class CharacterProfile(
     val gender: String = "",
     val firstAppearance: String = "",
     val traits: List<String> = emptyList(),
-    val description: String = "",
-    val imageFile: String = "",
-    val imagePath: String? = null
+    val description: String = ""
 )
 
 data class AlbumPack(
