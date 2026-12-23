@@ -40,7 +40,6 @@ fun NovelDetailsScreen(
     onResetAllProgress: () -> Unit,
     onUpdateAlbumZip: () -> Unit,
     onAddFilesToAlbum: () -> Unit,
-    onOpenCharacters: () -> Unit,
     onOpenGlossary: () -> Unit,
     onOpenVoices: () -> Unit,
     onDeleteAlbum: () -> Unit
@@ -209,17 +208,6 @@ fun NovelDetailsScreen(
                         Switch(checked = state.useCustomVoiceProfile, onCheckedChange = onCustomVoiceProfileChange)
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onOpenCharacters,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Rounded.People, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Characters (${state.characters.size})", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
-                        }
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = onOpenGlossary,

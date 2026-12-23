@@ -424,7 +424,6 @@ fun NovelScreen(
     onMarkChapterCompleted: (Chapter) -> Unit,
     onResetChapterProgress: (Chapter) -> Unit,
     onSetSortOrder: (ChapterSortOrder) -> Unit,
-    onOpenCharacters: () -> Unit,
     onOpenGlossary: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenDetails: () -> Unit,
@@ -554,11 +553,6 @@ fun NovelScreen(
                             onDismissRequest = { showOverflowMenu = false },
                             modifier = Modifier.background(CardElevated)
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Characters", color = TextPrimary) },
-                                leadingIcon = { Icon(Icons.Rounded.People, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
-                                onClick = { showOverflowMenu = false; onOpenCharacters() }
-                            )
                             if (!state.hideGlossaryForAlbum) {
                                 DropdownMenuItem(
                                     text = { Text("Glossary", color = TextPrimary) },

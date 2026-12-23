@@ -24,7 +24,6 @@ import com.krishna.swarkatha.data.BookmarkItem
 import com.krishna.swarkatha.data.CastVoiceConfig
 import com.krishna.swarkatha.data.Chapter
 import com.krishna.swarkatha.data.ChapterSortOrder
-import com.krishna.swarkatha.data.CharacterProfile
 import com.krishna.swarkatha.data.CrashLog
 import com.krishna.swarkatha.data.GlossaryCategory
 import com.krishna.swarkatha.data.GlossaryEntry
@@ -231,14 +230,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (initialAlbum != null) {
                 val chapters = loadChaptersCached(initialAlbum.id)
                 val entries = repo.loadGlossaryEntries(initialAlbum.id)
-                val chars = repo.loadCharacters(initialAlbum.id)
                 rebuildPronOverrideCache(entries)
                 // Strictly per-novel: never auto-inject Divya Amar defaults onto other novels!
                 val albumRules = repo.loadAlbumRules(initialAlbum.id) ?: emptyList()
                 val (useCustom, albumCast) = loadCastForAlbum(initialAlbum.id)
                 val hidden = prefs.isGlossaryHiddenForAlbum(initialAlbum.id)
                 val pinned = prefs.getPinnedGlossaryIds(initialAlbum.id)
-                val pinnedChars = prefs.getPinnedCharacterIds(initialAlbum.id)
                 bgmSfx.loadAlbumAudio(initialAlbum.bgmDirPath, initialAlbum.sfxDirPath)
                 val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
                 val pct = computeAlbumProgressPct(chapters, progress)
@@ -259,8 +256,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         chapterProgress = progress,
                         glossaryEntries = entries,
                         glossaryRules = albumRules,
-                        characters = chars,
-                        pinnedCharacterIds = pinnedChars,
                         hideGlossaryForAlbum = hidden,
                         pinnedGlossaryIds = pinned,
                         useCustomVoiceProfile = useCustom,
@@ -637,9 +632,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val (useCustom, albumCast) = loadCastForAlbum(album.id)
         val hidden = prefs.isGlossaryHiddenForAlbum(album.id)
         val pinned = prefs.getPinnedGlossaryIds(album.id)
-        val pinnedChars = prefs.getPinnedCharacterIds(album.id)
 
-        // Immediately clear previous novel's glossary/rules/characters so zero data leaks across novels!
+        // Immediately clear previous novel's glossary/rules so zero terms ever leak or flash across novels!
         val cached = synchronized(chaptersCache) { chaptersCache[album.id] }
         if (cached != null) {
             val progress = cached.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
@@ -661,8 +655,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     glossaryEntries = emptyList(),
                     glossaryRules = emptyList(),
                     glossaryRuleHits = emptyMap(),
-                    characters = emptyList(),
-                    pinnedCharacterIds = pinnedChars,
                     hideGlossaryForAlbum = hidden,
                     pinnedGlossaryIds = pinned,
                     useCustomVoiceProfile = useCustom,
@@ -672,11 +664,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
             viewModelScope.launch(Dispatchers.IO) {
                 val entries = repo.loadGlossaryEntries(album.id)
-                val chars = repo.loadCharacters(album.id)
                 rebuildPronOverrideCache(entries)
                 val albumRules = repo.loadAlbumRules(album.id) ?: emptyList()
                 bgmSfx.loadAlbumAudio(album.bgmDirPath, album.sfxDirPath)
-                _state.update { it.copy(glossaryEntries = entries, glossaryRules = albumRules, characters = chars) }
+                _state.update { it.copy(glossaryEntries = entries, glossaryRules = albumRules) }
                 refreshRuleHitsAsync(albumRules)
             }
             if (_state.value.preloadEnabled) pumpPreloadQueue()
@@ -690,8 +681,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 glossaryEntries = emptyList(),
                 glossaryRules = emptyList(),
                 glossaryRuleHits = emptyMap(),
-                characters = emptyList(),
-                pinnedCharacterIds = pinnedChars,
                 hideGlossaryForAlbum = hidden,
                 pinnedGlossaryIds = pinned,
                 useCustomVoiceProfile = useCustom,
@@ -702,7 +691,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         loadAlbumJob = viewModelScope.launch(Dispatchers.IO) {
             val chapters = loadChaptersCached(album.id)
             val entries = repo.loadGlossaryEntries(album.id)
-            val chars = repo.loadCharacters(album.id)
             rebuildPronOverrideCache(entries)
             val albumRules = repo.loadAlbumRules(album.id) ?: emptyList()
             bgmSfx.loadAlbumAudio(album.bgmDirPath, album.sfxDirPath)
@@ -724,8 +712,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     chapterProgress = progress,
                     albumProgressPct = it.albumProgressPct + (album.id to pct),
                     glossaryEntries = entries,
-                    glossaryRules = albumRules,
-                    characters = chars
+                    glossaryRules = albumRules
                 )
             }
             refreshRuleHitsAsync(albumRules)
@@ -742,7 +729,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val albums = repo.loadAlbums()
                 val chapters = loadChaptersCached(albumId, forceReload = true)
                 val entries = repo.loadGlossaryEntries(albumId)
-                val chars = repo.loadCharacters(albumId)
                 rebuildPronOverrideCache(entries)
                 val albumRules = repo.loadAlbumRules(albumId) ?: _state.value.glossaryRules
                 val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
@@ -759,16 +745,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         albumProgressPct = it.albumProgressPct + (albumId to pct),
                         glossaryEntries = entries,
                         glossaryRules = albumRules,
-                        characters = chars,
                         infoMessage = buildString {
                             append("Updated ${summary.album.title}!")
                             if (summary.chaptersAdded > 0) append("\n• Chapters updated/added: ${summary.chaptersAdded}")
                             if (summary.bgmAdded > 0) append("\n• BGM added: ${summary.bgmAdded}")
                             if (summary.sfxAdded > 0) append("\n• SFX added: ${summary.sfxAdded}")
                             if (summary.glossaryAdded > 0) append("\n• Glossary entries merged: ${summary.glossaryAdded}")
-                            if (summary.charactersAdded > 0) append("\n• Characters added/updated: ${summary.charactersAdded}")
                             if (summary.hasCover) append("\n• Cover artwork updated")
-                            if (summary.chaptersAdded == 0 && summary.bgmAdded == 0 && summary.sfxAdded == 0 && summary.glossaryAdded == 0 && summary.charactersAdded == 0 && !summary.hasCover) {
+                            if (summary.chaptersAdded == 0 && summary.bgmAdded == 0 && summary.sfxAdded == 0 && summary.glossaryAdded == 0 && !summary.hasCover) {
                                 append("\n• Metadata (title/author/synopsis) merged if provided; existing files kept untouched.")
                             }
                         }
@@ -791,13 +775,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val next = albums.firstOrNull()
         val chapters = next?.let { loadChaptersCached(it.id) }.orEmpty()
         val entries = next?.let { repo.loadGlossaryEntries(it.id) }.orEmpty()
-        val chars = next?.let { repo.loadCharacters(it.id) }.orEmpty()
         rebuildPronOverrideCache(entries)
         val nextRules = next?.let { repo.loadAlbumRules(it.id) } ?: emptyList()
         val (useCustom, albumCast) = loadCastForAlbum(next?.id)
         val hidden = next?.let { prefs.isGlossaryHiddenForAlbum(it.id) } ?: false
         val pinned = next?.let { prefs.getPinnedGlossaryIds(it.id) } ?: emptySet()
-        val pinnedChars = next?.let { prefs.getPinnedCharacterIds(it.id) } ?: emptySet()
         val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
         val pctMap = buildInitialAlbumPctMap(albums).toMutableMap()
         if (next != null) {
@@ -819,8 +801,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 glossaryEntries = entries,
                 glossaryRules = nextRules,
                 glossaryRuleHits = emptyMap(),
-                characters = chars,
-                pinnedCharacterIds = pinnedChars,
                 hideGlossaryForAlbum = hidden,
                 pinnedGlossaryIds = pinned,
                 useCustomVoiceProfile = useCustom,
@@ -842,14 +822,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val activeAlbum = summary?.album ?: albums.firstOrNull()
             val chapters = activeAlbum?.let { loadChaptersCached(it.id, forceReload = true) }.orEmpty()
             val entries = activeAlbum?.let { repo.loadGlossaryEntries(it.id) }.orEmpty()
-            val chars = activeAlbum?.let { repo.loadCharacters(it.id) }.orEmpty()
             rebuildPronOverrideCache(entries)
             val albumRules = activeAlbum?.let { repo.loadAlbumRules(it.id) } ?: emptyList()
             val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
             val (useCustom, albumCast) = loadCastForAlbum(activeAlbum?.id)
             val hidden = activeAlbum?.let { prefs.isGlossaryHiddenForAlbum(it.id) } ?: false
             val pinned = activeAlbum?.let { prefs.getPinnedGlossaryIds(it.id) } ?: emptySet()
-            val pinnedChars = activeAlbum?.let { prefs.getPinnedCharacterIds(it.id) } ?: emptySet()
             val pctMap = buildInitialAlbumPctMap(albums).toMutableMap()
             if (activeAlbum != null) {
                 val pct = computeAlbumProgressPct(chapters, progress)
@@ -872,8 +850,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     glossaryEntries = entries,
                     glossaryRules = albumRules,
                     glossaryRuleHits = emptyMap(),
-                    characters = chars,
-                    pinnedCharacterIds = pinnedChars,
                     hideGlossaryForAlbum = hidden,
                     pinnedGlossaryIds = pinned,
                     useCustomVoiceProfile = useCustom,
@@ -1370,56 +1346,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun togglePinCharacter(characterId: String) {
-        val albumId = _state.value.selectedAlbumId ?: return
-        val cur = _state.value.pinnedCharacterIds
-        val next = if (cur.contains(characterId)) cur - characterId else cur + characterId
-        prefs.setPinnedCharacterIds(albumId, next)
-        _state.update {
-            it.copy(
-                pinnedCharacterIds = next,
-                toastMessage = if (cur.contains(characterId)) "Unpinned character" else "Pinned character"
-            )
-        }
-    }
-
-    fun importCharactersFromUris(uris: List<Uri>) {
-        val albumId = _state.value.selectedAlbumId ?: return
-        if (uris.isEmpty()) return
-        _state.update { it.copy(isImporting = true) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val added = repo.importCharactersFromUris(albumId, uris)
-            val chars = repo.loadCharacters(albumId)
-            val albums = repo.loadAlbums()
-            _state.update {
-                it.copy(
-                    isImporting = false,
-                    albums = albums,
-                    characters = chars,
-                    toastMessage = if (added > 0) "Imported $added character profile(s)" else "No valid characters.json found"
-                )
-            }
-        }
-    }
-
-    fun removeCharacter(character: CharacterProfile) {
-        val albumId = _state.value.selectedAlbumId ?: return
-        val updated = _state.value.characters.filterNot { it.id == character.id }
-        val nextPinned = _state.value.pinnedCharacterIds - character.id
-        prefs.setPinnedCharacterIds(albumId, nextPinned)
-        _state.update {
-            it.copy(
-                characters = updated,
-                pinnedCharacterIds = nextPinned,
-                toastMessage = "Removed '${character.name}'"
-            )
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.saveCharacters(albumId, updated)
-            _state.update { it.copy(albums = repo.loadAlbums()) }
-        }
-    }
-
     fun toggleRepeatLine() {
         val next = !_state.value.repeatLineEnabled
         prefs.repeatLineEnabled = next
@@ -1856,14 +1782,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val (useCustom, albumCast) = loadCastForAlbum(targetAlbum.id)
             val hidden = prefs.isGlossaryHiddenForAlbum(targetAlbum.id)
             val pinned = prefs.getPinnedGlossaryIds(targetAlbum.id)
-            val pinnedChars = prefs.getPinnedCharacterIds(targetAlbum.id)
             _state.update {
                 it.copy(
                     glossaryEntries = emptyList(),
                     glossaryRules = emptyList(),
                     glossaryRuleHits = emptyMap(),
-                    characters = emptyList(),
-                    pinnedCharacterIds = pinnedChars,
                     hideGlossaryForAlbum = hidden,
                     pinnedGlossaryIds = pinned,
                     useCustomVoiceProfile = useCustom,
@@ -1874,7 +1797,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch(Dispatchers.IO) {
                 val chapters = loadChaptersCached(targetAlbum.id)
                 val entries = repo.loadGlossaryEntries(targetAlbum.id)
-                val chars = repo.loadCharacters(targetAlbum.id)
                 rebuildPronOverrideCache(entries)
                 val albumRules = repo.loadAlbumRules(targetAlbum.id) ?: emptyList()
                 bgmSfx.loadAlbumAudio(targetAlbum.bgmDirPath, targetAlbum.sfxDirPath)
@@ -1896,8 +1818,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         chapterProgress = nextProgress,
                         albumProgressPct = it.albumProgressPct + (targetAlbum.id to pct),
                         glossaryEntries = entries,
-                        glossaryRules = albumRules,
-                        characters = chars
+                        glossaryRules = albumRules
                     )
                 }
                 refreshRuleHitsAsync(albumRules)
@@ -1966,13 +1887,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val first = albums.firstOrNull()
                 val chapters = first?.let { loadChaptersCached(it.id, forceReload = true) }.orEmpty()
                 val entries = first?.let { repo.loadGlossaryEntries(it.id) }.orEmpty()
-                val chars = first?.let { repo.loadCharacters(it.id) }.orEmpty()
                 rebuildPronOverrideCache(entries)
                 val rules = first?.let { repo.loadAlbumRules(it.id) } ?: emptyList()
                 val (useCustom, albumCast) = loadCastForAlbum(first?.id)
                 val hidden = first?.let { prefs.isGlossaryHiddenForAlbum(it.id) } ?: false
                 val pinned = first?.let { prefs.getPinnedGlossaryIds(it.id) } ?: emptySet()
-                val pinnedChars = first?.let { prefs.getPinnedCharacterIds(it.id) } ?: emptySet()
                 val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
                 val pctMap = buildInitialAlbumPctMap(albums).toMutableMap()
                 if (first != null) {
@@ -1992,8 +1911,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         glossaryRules = rules,
                         glossaryEntries = entries,
                         glossaryRuleHits = emptyMap(),
-                        characters = chars,
-                        pinnedCharacterIds = pinnedChars,
                         hideGlossaryForAlbum = hidden,
                         pinnedGlossaryIds = pinned,
                         useCustomVoiceProfile = useCustom,

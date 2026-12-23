@@ -47,7 +47,6 @@ sealed interface AppRoute {
     data object Novel : AppRoute
     data object Player : AppRoute
     data class Glossary(val initialTab: Int = 0) : AppRoute
-    data object Characters : AppRoute
     data object Bookmarks : AppRoute
     data object NovelDetails : AppRoute
     data object Settings : AppRoute
@@ -151,12 +150,6 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) vm.importGlossaryEntriesFromUri(uri)
                 }
 
-                val importCharactersLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.OpenMultipleDocuments()
-                ) { uris ->
-                    if (uris.isNotEmpty()) vm.importCharactersFromUris(uris)
-                }
-
                 val bgmGroupLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenMultipleDocuments()
                 ) { uris ->
@@ -228,7 +221,6 @@ class MainActivity : ComponentActivity() {
                                 onMarkChapterCompleted = { vm.markChapterCompleted(it.id) },
                                 onResetChapterProgress = { vm.resetChapterProgress(it.id) },
                                 onSetSortOrder = { vm.setChapterSortOrder(it) },
-                                onOpenCharacters = { navigate(AppRoute.Characters) },
                                 onOpenGlossary = { navigate(AppRoute.Glossary(0)) },
                                 onOpenBookmarks = { navigate(AppRoute.Bookmarks) },
                                 onOpenDetails = { navigate(AppRoute.NovelDetails) },
@@ -249,7 +241,6 @@ class MainActivity : ComponentActivity() {
                                 onSeekLine = { vm.seekToLine(it) },
                                 onToggleBookmark = { vm.toggleBookmark(it) },
                                 onOpenBookmarks = { navigate(AppRoute.Bookmarks) },
-                                onOpenCharacters = { navigate(AppRoute.Characters) },
                                 onOpenGlossary = { navigate(AppRoute.Glossary(0)) },
                                 onOpenSettings = { navigate(AppRoute.Settings) },
                                 onCycleSpeed = { vm.cycleGlobalSpeed() },
@@ -277,13 +268,6 @@ class MainActivity : ComponentActivity() {
                                 onRemoveGlossaryRule = { vm.removeGlossaryRule(it) },
                                 onResetGlossaryRules = { vm.resetGlossaryRulesToDefault() },
                                 onImportBulkRules = { vm.importBulkGlossaryRules(it) },
-                                onAutoCategorizeGlossary = { vm.autoCategorizeGlossary() },
-                                onAddGlossaryEntry = { term, alias, cat, desc, pron ->
-                                    vm.addGlossaryEntry(term, alias, cat, desc, pron)
-                                },
-                                onUpdateGlossaryEntry = { vm.updateGlossaryEntry(it) },
-                                onRemoveGlossaryEntry = { vm.removeGlossaryEntry(it) },
-                                onImportGlossaryEntriesJson = { vm.importGlossaryEntriesJson(it) },
                                 onImportGlossaryFileClick = {
                                     importGlossaryLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 },
@@ -296,21 +280,6 @@ class MainActivity : ComponentActivity() {
                                     addFilesToAlbumLauncher.launch(arrayOf("*/*"))
                                 },
                                 onCopyToast = { vm.showToast(it) }
-                            )
-
-                            AppRoute.Characters -> CharactersScreen(
-                                state = state,
-                                onBack = { pop() },
-                                onImportCharacters = {
-                                    importCharactersLauncher.launch(arrayOf("*/*"))
-                                },
-                                onTogglePin = { vm.togglePinCharacter(it) },
-                                onRemoveCharacter = { vm.removeCharacter(it) },
-                                onFindTermMatchesAsync = { q, a, cb -> vm.findTermMatchesAsync(q, a, cb) },
-                                onJumpToMatch = { chId, lineIdx ->
-                                    vm.jumpToMatch(chId, lineIdx, startPlaying = false)
-                                    navigate(AppRoute.Player)
-                                }
                             )
 
                             AppRoute.Bookmarks -> BookmarksScreen(
@@ -336,7 +305,6 @@ class MainActivity : ComponentActivity() {
                                 onResetAllProgress = { vm.resetAllChapterProgress() },
                                 onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
                                 onAddFilesToAlbum = { addFilesToAlbumLauncher.launch(arrayOf("*/*")) },
-                                onOpenCharacters = { navigate(AppRoute.Characters) },
                                 onOpenGlossary = { navigate(AppRoute.Glossary(0)) },
                                 onOpenVoices = { navigate(AppRoute.SettingsVoices) },
                                 onDeleteAlbum = {
@@ -574,9 +542,6 @@ class MainActivity : ComponentActivity() {
                                     Text("• SFX cues: ${summary.sfxAdded}", color = TextPrimary)
                                     if (summary.glossaryAdded > 0) {
                                         Text("• Glossary terms: ${summary.glossaryAdded}", color = AccentAmber)
-                                    }
-                                    if (summary.charactersAdded > 0) {
-                                        Text("• Characters: ${summary.charactersAdded}", color = AccentAmber)
                                     }
                                 }
                             },

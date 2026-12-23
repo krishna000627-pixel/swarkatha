@@ -55,11 +55,6 @@ fun GlossaryScreen(
     onRemoveGlossaryRule: (GlossaryRule) -> Unit,
     onResetGlossaryRules: () -> Unit,
     onImportBulkRules: (String) -> Int,
-    onAutoCategorizeGlossary: () -> Unit,
-    onAddGlossaryEntry: (term: String, alias: String, category: GlossaryCategory, description: String, pronunciation: String) -> Unit,
-    onUpdateGlossaryEntry: (GlossaryEntry) -> Unit,
-    onRemoveGlossaryEntry: (GlossaryEntry) -> Unit,
-    onImportGlossaryEntriesJson: (String) -> Int,
     onImportGlossaryFileClick: () -> Unit,
     onFindTermMatchesAsync: (query: String, alias: String, onResult: (List<GlossaryMatch>) -> Unit) -> Unit,
     onJumpToMatch: (chapterId: String, lineIndex: Int) -> Unit,
@@ -71,16 +66,14 @@ fun GlossaryScreen(
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var showOverflowMenu by remember { mutableStateOf(false) }
 
-    // Lore / Glossary Viewer state
+    // Read-only Lore / Glossary Viewer state
     var loreSearch by remember { mutableStateOf("") }
     var loreCategoryFilter by remember { mutableStateOf<GlossaryCategory?>(null) }
     var pinnedOnly by remember { mutableStateOf(false) }
     var browseAllTerms by remember { mutableStateOf(false) }
     var sortOrder by remember { mutableStateOf(GlossarySortOrder.CATEGORY) }
     var compactView by remember { mutableStateOf(true) }
-    var showAddEntryDialog by remember { mutableStateOf(false) }
-    var editingEntry by remember { mutableStateOf<GlossaryEntry?>(null) }
-    var showImportLoreDialog by remember { mutableStateOf(false) }
+    var viewingEntry by remember { mutableStateOf<GlossaryEntry?>(null) }
 
     // Rules tab state
     var ruleSearch by remember { mutableStateOf("") }
@@ -141,15 +134,12 @@ fun GlossaryScreen(
                     maxLines = 1
                 )
                 Text(
-                    "${state.selectedAlbum?.title ?: "Active Novel"} • Per-Novel",
+                    "${state.selectedAlbum?.title ?: "Active Novel"} • Read-only view",
                     color = AccentAmber,
                     fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-            IconButton(onClick = onImportGlossaryFileClick) {
-                Icon(Icons.Rounded.UploadFile, contentDescription = "Import Glossary JSON", tint = AccentAmber)
             }
             Box {
                 IconButton(onClick = { showOverflowMenu = true }) {
@@ -160,6 +150,15 @@ fun GlossaryScreen(
                     onDismissRequest = { showOverflowMenu = false },
                     modifier = Modifier.background(CardElevated)
                 ) {
+                    DropdownMenuItem(
+                        text = { Text("Import glossary.json", color = TextPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onImportGlossaryFileClick()
+                        }
+                    )
+                    HorizontalDivider(color = GlassStroke)
                     DropdownMenuItem(
                         text = { Text("Export JSON (Copy)", color = TextPrimary) },
                         leadingIcon = { Icon(Icons.Rounded.DataObject, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
@@ -296,17 +295,8 @@ fun GlossaryScreen(
                         compactView = compactView,
                         onToggleCompact = { compactView = !compactView },
                         onTogglePin = onTogglePinEntry,
-                        onAutoCategorize = onAutoCategorizeGlossary,
-                        onAddClick = { showAddEntryDialog = true },
-                        onImportClick = { showImportLoreDialog = true },
-                        onEditEntry = { editingEntry = it },
-                        onDeleteEntry = onRemoveGlossaryEntry,
-                        onFindInNovel = { entry -> launchMatchSearch(entry.term, entry.term, entry.alias) },
-                        onAddToTtsRules = { entry ->
-                            val target = entry.pronunciation.ifBlank { entry.alias }
-                            if (target.isNotBlank()) onAddGlossaryRule(entry.term, target)
-                            else onCopyToast("Add a pronunciation or alias first")
-                        }
+                        onViewEntry = { viewingEntry = it },
+                        onFindInNovel = { entry -> launchMatchSearch(entry.term, entry.term, entry.alias) }
                     )
                     1 -> TtsRulesPageTab(
                         rules = state.glossaryRules,
@@ -342,115 +332,102 @@ fun GlossaryScreen(
         }
     }
 
-    // Add / Edit Lore Entry Dialog
-    if (showAddEntryDialog || editingEntry != null) {
-        val current = editingEntry
-        var term by remember(current) { mutableStateOf(current?.term.orEmpty()) }
-        var alias by remember(current) { mutableStateOf(current?.alias.orEmpty()) }
-        var category by remember(current) { mutableStateOf(current?.category ?: GlossaryCategory.CHARACTER) }
-        var description by remember(current) { mutableStateOf(current?.description.orEmpty()) }
-        var pronunciation by remember(current) { mutableStateOf(current?.pronunciation.orEmpty()) }
+    // Read-Only Term Detail Dialog
+    viewingEntry?.let { entry ->
+        val badgeColor = glossaryCategoryColor(entry.category)
+        val isPinned = state.pinnedGlossaryIds.contains(entry.id)
+        var revealed by remember(entry.id, state.spoilerSafeGlossary) { mutableStateOf(!state.spoilerSafeGlossary) }
 
         AlertDialog(
-            onDismissRequest = { showAddEntryDialog = false; editingEntry = null },
+            onDismissRequest = { viewingEntry = null },
             containerColor = DeepSurface,
-            title = { Text(if (current == null) "Add Glossary Term" else "Edit Glossary Term", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(shape = RoundedCornerShape(6.dp), color = badgeColor.copy(alpha = 0.16f)) {
+                        Text(
+                            entry.category.label.uppercase(),
+                            color = badgeColor,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(entry.term, color = TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(value = term, onValueChange = { term = it }, singleLine = true, label = { Text("Term (Hindi / Original)") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = alias, onValueChange = { alias = it }, singleLine = true, label = { Text("Alias / English Name") }, modifier = Modifier.fillMaxWidth())
-                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GlossaryCategory.entries.forEach { cat ->
-                            FilterChip(
-                                selected = category == cat,
-                                onClick = { category = cat },
-                                label = { Text(cat.label, fontSize = 11.sp) }
-                            )
-                        }
+                    if (entry.alias.isNotBlank()) {
+                        Text(entry.alias, color = AccentAmber, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    OutlinedTextField(value = pronunciation, onValueChange = { pronunciation = it }, singleLine = true, label = { Text("TTS Pronunciation (optional)") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Meaning / Lore Notes") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (term.isNotBlank()) {
-                            if (current == null) {
-                                onAddGlossaryEntry(term, alias, category, description, pronunciation)
-                            } else {
-                                onUpdateGlossaryEntry(
-                                    current.copy(
-                                        term = term.trim(),
-                                        alias = alias.trim(),
-                                        category = category,
-                                        description = description.trim(),
-                                        pronunciation = pronunciation.trim()
-                                    )
-                                )
+                    if (entry.pronunciation.isNotBlank()) {
+                        Text("TTS: ${entry.pronunciation}", color = MoodCalm, fontSize = 12.sp)
+                    }
+                    if (entry.description.isNotBlank()) {
+                        if (revealed) {
+                            Text(entry.description, color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp)
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = CardElevated,
+                                border = BorderStroke(0.5.dp, GlassStroke),
+                                modifier = Modifier.fillMaxWidth().clickable { revealed = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(16.dp))
+                                    Text("Spoiler hidden — tap to reveal", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                }
                             }
-                            showAddEntryDialog = false
-                            editingEntry = null
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddEntryDialog = false; editingEntry = null }) { Text("Cancel", color = TextSecondary) }
-            }
-        )
-    }
-
-    // Import Lore JSON Dialog
-    if (showImportLoreDialog) {
-        var jsonInput by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showImportLoreDialog = false },
-            containerColor = DeepSurface,
-            title = { Text("Import Glossary JSON", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Paste JSON array ([{\"term\":\"...\",\"alias\":\"...\",\"category\":\"character\",\"description\":\"...\"}]) or key-value map.",
-                        color = TextSecondary,
-                        fontSize = 11.5.sp
-                    )
-                    OutlinedTextField(
-                        value = jsonInput,
-                        onValueChange = { jsonInput = it },
-                        label = { Text("Glossary JSON") },
-                        minLines = 5,
-                        maxLines = 9,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        onClick = {
-                            showImportLoreDialog = false
-                            onImportGlossaryFileClick()
+                    } else {
+                        Text("No description provided.", color = TextMuted, fontSize = 12.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = { onTogglePinEntry(entry.id) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = CardElevated,
+                                contentColor = if (isPinned) AccentAmber else TextPrimary
+                            )
+                        ) {
+                            Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isPinned) "Pinned" else "Pin", fontSize = 12.sp)
                         }
-                    ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = AccentAmber)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Pick glossary.json file instead", color = AccentAmber)
+                        FilledTonalButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(entry.term))
+                                onCopyToast("Copied '${entry.term}'")
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = CardElevated, contentColor = TextPrimary)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy", fontSize = 12.sp)
+                        }
                     }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val added = onImportGlossaryEntriesJson(jsonInput)
-                        if (added == 0) onCopyToast("No valid glossary entries found")
-                        showImportLoreDialog = false
+                        viewingEntry = null
+                        launchMatchSearch(entry.term, entry.term, entry.alias)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
-                ) { Text("Import") }
+                ) { Text("Find in Novel") }
             },
             dismissButton = {
-                TextButton(onClick = { showImportLoreDialog = false }) { Text("Cancel", color = TextSecondary) }
+                TextButton(onClick = { viewingEntry = null }) { Text("Close", color = TextSecondary) }
             }
         )
     }
@@ -607,13 +584,8 @@ private fun LoreGlossaryPageTab(
     compactView: Boolean,
     onToggleCompact: () -> Unit,
     onTogglePin: (String) -> Unit,
-    onAutoCategorize: () -> Unit,
-    onAddClick: () -> Unit,
-    onImportClick: () -> Unit,
-    onEditEntry: (GlossaryEntry) -> Unit,
-    onDeleteEntry: (GlossaryEntry) -> Unit,
-    onFindInNovel: (GlossaryEntry) -> Unit,
-    onAddToTtsRules: (GlossaryEntry) -> Unit
+    onViewEntry: (GlossaryEntry) -> Unit,
+    onFindInNovel: (GlossaryEntry) -> Unit
 ) {
     // Per-card spoiler reveal state (resets cleanly if spoiler-safe toggled off/on)
     val revealedIds = remember(spoilerSafe) { mutableStateMapOf<String, Boolean>() }
@@ -695,38 +667,6 @@ private fun LoreGlossaryPageTab(
             )
         )
 
-        // Action row
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = onAddClick,
-                modifier = Modifier.weight(1f).height(40.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White),
-                contentPadding = PaddingValues(horizontal = 8.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Add Term", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-            FilledTonalButton(
-                onClick = onAutoCategorize,
-                modifier = Modifier.weight(1.1f).height(40.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = CardElevated, contentColor = AccentAmber),
-                contentPadding = PaddingValues(horizontal = 8.dp)
-            ) {
-                Icon(Icons.Rounded.Category, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Auto-Sort", fontSize = 12.sp)
-            }
-            IconButton(
-                onClick = onImportClick,
-                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(CardSurface)
-            ) {
-                Icon(Icons.Rounded.FileUpload, contentDescription = "Import JSON", tint = AccentAmber, modifier = Modifier.size(18.dp))
-            }
-        }
-
         if (entries.isEmpty()) {
             Surface(shape = RoundedCornerShape(18.dp), color = CardSurface, border = BorderStroke(0.75.dp, GlassStroke), modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -737,7 +677,7 @@ private fun LoreGlossaryPageTab(
                     Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = AccentAmber.copy(alpha = 0.7f), modifier = Modifier.size(38.dp))
                     Text("No glossary entries for this novel", fontWeight = FontWeight.Bold, color = TextPrimary)
                     Text(
-                        "Each novel keeps its own isolated glossary. Add terms manually, paste JSON, or include glossary.json inside the novel's .zip pack.",
+                        "Each novel keeps its own isolated glossary. Bundle glossary.json inside the novel's .zip pack (or use the ⋮ menu to import a glossary.json file).",
                         color = TextSecondary,
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp
@@ -942,7 +882,7 @@ private fun LoreGlossaryPageTab(
                             shape = RoundedCornerShape(14.dp),
                             color = CardSurface,
                             border = BorderStroke(0.75.dp, if (isPinned) AccentAmber.copy(alpha = 0.45f) else GlassStroke),
-                            modifier = Modifier.fillMaxWidth().clickable { onEditEntry(entry) }
+                            modifier = Modifier.fillMaxWidth().clickable { onViewEntry(entry) }
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = if (compactView) 9.dp else 13.dp),
@@ -975,7 +915,7 @@ private fun LoreGlossaryPageTab(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         IconButton(onClick = { onTogglePin(entry.id) }, modifier = Modifier.size(28.dp)) {
                                             Icon(
-                                                if (isPinned) Icons.Rounded.PushPin else Icons.Rounded.PushPin,
+                                                Icons.Rounded.PushPin,
                                                 contentDescription = if (isPinned) "Unpin" else "Pin",
                                                 tint = if (isPinned) AccentAmber else TextMuted.copy(alpha = 0.6f),
                                                 modifier = Modifier.size(16.dp)
@@ -983,9 +923,6 @@ private fun LoreGlossaryPageTab(
                                         }
                                         IconButton(onClick = { onFindInNovel(entry) }, modifier = Modifier.size(28.dp)) {
                                             Icon(Icons.Rounded.TravelExplore, contentDescription = "Find in novel", tint = AccentAmber, modifier = Modifier.size(16.dp))
-                                        }
-                                        IconButton(onClick = { onDeleteEntry(entry) }, modifier = Modifier.size(28.dp)) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = TextMuted, modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }
@@ -1022,13 +959,6 @@ private fun LoreGlossaryPageTab(
                                             }
                                         }
                                     }
-                                }
-                                if (!compactView && (entry.pronunciation.isNotBlank() || entry.alias.isNotBlank())) {
-                                    AssistChip(
-                                        onClick = { onAddToTtsRules(entry) },
-                                        label = { Text("+ Add TTS Rule", fontSize = 11.sp) },
-                                        leadingIcon = { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                                    )
                                 }
                             }
                         }
