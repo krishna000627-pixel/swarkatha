@@ -12,6 +12,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,8 +34,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -45,6 +49,7 @@ import com.krishna.swarkatha.data.GlossaryEntry
 import com.krishna.swarkatha.data.PlayerUiState
 import com.krishna.swarkatha.data.SpeakerRole
 import com.krishna.swarkatha.ui.components.AlbumCoverImage
+import com.krishna.swarkatha.ui.components.CleanSearchField
 import com.krishna.swarkatha.ui.components.PlayingBars
 import com.krishna.swarkatha.ui.components.formatDurationEstimate
 import com.krishna.swarkatha.ui.components.formatSpeedLabel
@@ -52,19 +57,19 @@ import com.krishna.swarkatha.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun PlayerScreen(
     state: PlayerUiState,
     onTogglePlay: () -> Unit,
     onPrevLine: () -> Unit,
     onNextLine: () -> Unit,
+    onSkipLines: (Int) -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onSelectChapter: (Chapter) -> Unit,
     onSeekLine: (Int) -> Unit,
-    onToggleBookmark: (Int) -> Unit,
-    onOpenBookmarks: () -> Unit,
+    onOpenReader: () -> Unit,
     onOpenGlossary: () -> Unit,
     onOpenSettings: () -> Unit,
     onCycleSpeed: () -> Unit,
@@ -80,6 +85,7 @@ fun PlayerScreen(
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
     val chapter = state.currentChapter
     val album = state.selectedAlbum
     var showLyricsMode by remember { mutableStateOf(false) }
@@ -90,12 +96,9 @@ fun PlayerScreen(
     var scriptSearchVisible by remember { mutableStateOf(false) }
     var lookupLineText by remember { mutableStateOf<String?>(null) }
     var lookupMatches by remember { mutableStateOf<List<GlossaryEntry>>(emptyList()) }
+    var isDraggingSlider by remember { mutableStateOf(false) }
+    var dragLine by remember { mutableIntStateOf(state.currentLineIndex) }
     val scriptListState = rememberLazyListState()
-
-    val bookmarkedLineSet = remember(state.bookmarks, chapter?.id) {
-        if (chapter == null) emptySet()
-        else state.bookmarks.filter { it.chapterId == chapter.id }.map { it.lineIndex }.toSet()
-    }
 
     val remainingChars = remember(chapter?.id, state.currentLineIndex) {
         if (chapter == null) 0
@@ -129,9 +132,27 @@ fun PlayerScreen(
         }
     }
 
+    // Smoothly center the currently playing TTS line vertically inside the Script viewport
     LaunchedEffect(chapter?.id, state.currentLineIndex, showLyricsMode, scriptSearch) {
         if (showLyricsMode && scriptSearch.isBlank() && chapter != null && state.currentLineIndex in chapter.lines.indices) {
-            scriptListState.animateScrollToItem((state.currentLineIndex - 2).coerceAtLeast(0))
+            val targetIdx = state.currentLineIndex
+            val layoutInfo = scriptListState.layoutInfo
+            val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+            var itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+            if (itemInfo == null) {
+                scriptListState.scrollToItem(targetIdx)
+                withFrameNanos { }
+                val updated = scriptListState.layoutInfo
+                val newCenter = (updated.viewportStartOffset + updated.viewportEndOffset) / 2
+                itemInfo = updated.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+                if (itemInfo != null) {
+                    val delta = (itemInfo.offset + itemInfo.size / 2) - newCenter
+                    scriptListState.scrollBy(delta.toFloat())
+                }
+            } else {
+                val delta = (itemInfo.offset + itemInfo.size / 2) - viewportCenter
+                scriptListState.animateScrollBy(delta.toFloat())
+            }
         }
     }
 
@@ -232,11 +253,11 @@ fun PlayerScreen(
                         fontWeight = FontWeight.Medium
                     )
                 }
-                IconButton(onClick = { onToggleBookmark(state.currentLineIndex) }) {
+                IconButton(onClick = onOpenReader) {
                     Icon(
-                        if (state.isCurrentLineBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                        contentDescription = "Bookmark Line",
-                        tint = if (state.isCurrentLineBookmarked) AccentAmber else Color.White,
+                        Icons.Rounded.AutoStories,
+                        contentDescription = "Reader Mode",
+                        tint = Color.White,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -254,6 +275,11 @@ fun PlayerScreen(
                         onDismissRequest = { showOverflowMenu = false },
                         modifier = Modifier.background(CardElevated)
                     ) {
+                        DropdownMenuItem(
+                            text = { Text("Reader Mode", color = TextPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                            onClick = { showOverflowMenu = false; onOpenReader() }
+                        )
                         if (!state.hideGlossaryForAlbum) {
                             DropdownMenuItem(
                                 text = { Text("Glossary", color = TextPrimary) },
@@ -261,11 +287,6 @@ fun PlayerScreen(
                                 onClick = { showOverflowMenu = false; onOpenGlossary() }
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text("Bookmarks", color = TextPrimary) },
-                            leadingIcon = { Icon(Icons.Rounded.Bookmarks, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
-                            onClick = { showOverflowMenu = false; onOpenBookmarks() }
-                        )
                         DropdownMenuItem(
                             text = { Text("Share Quote", color = TextPrimary) },
                             leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
@@ -472,38 +493,23 @@ fun PlayerScreen(
                         }
 
                         AnimatedVisibility(visible = scriptSearchVisible) {
-                            OutlinedTextField(
+                            CleanSearchField(
                                 value = scriptSearch,
                                 onValueChange = { scriptSearch = it },
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).height(48.dp),
-                                singleLine = true,
-                                placeholder = { Text("Search lines in this chapter...", color = TextMuted, fontSize = 12.5.sp) },
-                                trailingIcon = if (scriptSearch.isNotEmpty()) {
-                                    {
-                                        IconButton(onClick = { scriptSearch = "" }) {
-                                            Icon(Icons.Rounded.Clear, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                } else null,
-                                shape = RoundedCornerShape(50),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = AccentAmber.copy(alpha = 0.7f),
-                                    unfocusedBorderColor = GlassStroke,
-                                    focusedContainerColor = Color(0xCC14141A),
-                                    unfocusedContainerColor = Color(0xAA14141A)
-                                )
+                                placeholder = "Search lines in this chapter...",
+                                containerColor = Color(0xCC14141A),
+                                modifier = Modifier.padding(bottom = 8.dp)
                             )
                         }
 
                         LazyColumn(
                             state = scriptListState,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(vertical = 18.dp),
+                            contentPadding = PaddingValues(top = 110.dp, bottom = 140.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             items(visibleScriptLines, key = { it.index }) { line ->
                                 val isCurrent = line.index == state.currentLineIndex
-                                val isSaved = line.index in bookmarkedLineSet
                                 val roleColor = when (line.role) {
                                     SpeakerRole.M -> MaleColor
                                     SpeakerRole.F -> FemaleColor
@@ -514,8 +520,11 @@ fun PlayerScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (isCurrent) Color(0x1CFFFFFF) else Color.Transparent)
-                                        .clickable { onSeekLine(line.index) }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSeekLine(line.index)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.Top,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -523,26 +532,18 @@ fun PlayerScreen(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        if (isCurrent || isSaved) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = "${line.index + 1} • ${when (line.role) {
-                                                        SpeakerRole.M -> "MALE"
-                                                        SpeakerRole.F -> "FEMALE"
-                                                        SpeakerRole.N -> "NARRATOR"
-                                                    }}",
-                                                    color = roleColor,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    letterSpacing = 0.8.sp
-                                                )
-                                                if (isSaved) {
-                                                    Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(12.dp))
-                                                }
-                                            }
+                                        if (isCurrent) {
+                                            Text(
+                                                text = "${line.index + 1} • ${when (line.role) {
+                                                    SpeakerRole.M -> "MALE"
+                                                    SpeakerRole.F -> "FEMALE"
+                                                    SpeakerRole.N -> "NARRATOR"
+                                                }}",
+                                                color = roleColor,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.8.sp
+                                            )
                                         }
                                         Text(
                                             text = line.text,
@@ -550,17 +551,6 @@ fun PlayerScreen(
                                             fontSize = if (isCurrent) (state.scriptFontSizeSp + 2f).sp else state.scriptFontSizeSp.sp,
                                             lineHeight = if (isCurrent) (state.scriptFontSizeSp + 10f).sp else (state.scriptFontSizeSp + 7f).sp,
                                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onToggleBookmark(line.index) },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                            contentDescription = "Toggle Bookmark",
-                                            tint = if (isSaved) AccentAmber else Color(0x44FFFFFF),
-                                            modifier = Modifier.size(17.dp)
                                         )
                                     }
                                 }
@@ -591,7 +581,7 @@ fun PlayerScreen(
                         text = buildString {
                             append(album?.title ?: "SwarKatha")
                             if (state.isPreloadingActive || state.preloadedChaptersCount > 0) {
-                                append(" • ${state.preloadedChaptersCount}/10 ch ready")
+                                append(" • ${state.preloadedChaptersCount}/2 ch ready")
                             }
                             if (state.repeatLineEnabled) append(" • Repeat Line")
                         },
@@ -605,13 +595,39 @@ fun PlayerScreen(
                 MoodPill(state.activeBgm)
             }
 
-            // Hairline scrubber (tap line numbers to open Jump dialog)
+            // Hairline scrubber with live line preview chip (tap line numbers to open Jump dialog)
             val total = chapter?.lineCount ?: 0
-            val cur = state.currentLineIndex
+            val cur = if (isDraggingSlider) dragLine else state.currentLineIndex
+            val dragSnippet = chapter?.lines?.getOrNull(cur)?.text.orEmpty()
             if (total > 0) {
+                AnimatedVisibility(visible = isDraggingSlider && dragSnippet.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xDD14141A),
+                        border = BorderStroke(0.5.dp, AccentAmber.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
+                    ) {
+                        Text(
+                            text = "Line ${cur + 1}: $dragSnippet",
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
                 Slider(
                     value = cur.toFloat(),
-                    onValueChange = { onSeekLine(it.toInt()) },
+                    onValueChange = {
+                        isDraggingSlider = true
+                        dragLine = it.toInt().coerceIn(0, (total - 1).coerceAtLeast(0))
+                    },
+                    onValueChangeFinished = {
+                        isDraggingSlider = false
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSeekLine(dragLine)
+                    },
                     valueRange = 0f..(total - 1).coerceAtLeast(1).toFloat(),
                     colors = SliderDefaults.colors(
                         thumbColor = Color.White,
@@ -634,22 +650,43 @@ fun PlayerScreen(
 
             Spacer(Modifier.height(4.dp))
 
-            // Primary Transport Controls
+            // Primary Transport Controls (long-press Prev/Next line to skip ±5 lines)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onPrevChapter) {
+                IconButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPrevChapter()
+                }) {
                     Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Episode", tint = Color.White, modifier = Modifier.size(34.dp))
                 }
-                IconButton(onClick = onPrevLine) {
-                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous Line", tint = Color(0xEEFFFFFF), modifier = Modifier.size(36.dp))
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPrevLine()
+                            },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSkipLines(-5)
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous Line (Hold -5)", tint = Color(0xEEFFFFFF), modifier = Modifier.size(36.dp))
                 }
                 Surface(
                     modifier = Modifier
                         .size(72.dp)
-                        .clickable { onTogglePlay() },
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTogglePlay()
+                        },
                     shape = CircleShape,
                     color = Color.White,
                     shadowElevation = 10.dp
@@ -663,10 +700,28 @@ fun PlayerScreen(
                         )
                     }
                 }
-                IconButton(onClick = onNextLine) {
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Next Line", tint = Color(0xEEFFFFFF), modifier = Modifier.size(36.dp))
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNextLine()
+                            },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSkipLines(5)
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Next Line (Hold +5)", tint = Color(0xEEFFFFFF), modifier = Modifier.size(36.dp))
                 }
-                IconButton(onClick = onNextChapter) {
+                IconButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onNextChapter()
+                }) {
                     Icon(Icons.Rounded.SkipNext, contentDescription = "Next Episode", tint = Color.White, modifier = Modifier.size(34.dp))
                 }
             }
@@ -700,7 +755,10 @@ fun PlayerScreen(
                         label = formatSpeedLabel(state.globalSpeed),
                         active = state.globalSpeed != 1.0f,
                         onClick = onCycleSpeed,
-                        onLongClick = onResetSpeed
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onResetSpeed()
+                        }
                     )
                     val timerLabel = when {
                         state.sleepTimerEndOfChapter -> "End Ch"
@@ -839,7 +897,7 @@ fun PlayerScreen(
                     TextButton(onClick = onPreloadNow) {
                         Icon(Icons.Rounded.DownloadForOffline, contentDescription = null, modifier = Modifier.size(16.dp), tint = AccentAmber)
                         Spacer(Modifier.width(4.dp))
-                        Text("Preload 10", color = AccentAmber, fontSize = 12.sp)
+                        Text("Preload 2", color = AccentAmber, fontSize = 12.sp)
                     }
                 }
                 if (upNextChapters.isEmpty()) {

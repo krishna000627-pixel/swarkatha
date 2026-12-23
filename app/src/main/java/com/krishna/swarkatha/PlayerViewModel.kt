@@ -20,7 +20,6 @@ import com.krishna.swarkatha.audio.BgmSfxEngine
 import com.krishna.swarkatha.audio.MultiVoiceTtsEngine
 import com.krishna.swarkatha.audio.PlaybackNotificationService
 import com.krishna.swarkatha.data.AlbumPack
-import com.krishna.swarkatha.data.BookmarkItem
 import com.krishna.swarkatha.data.CastVoiceConfig
 import com.krishna.swarkatha.data.Chapter
 import com.krishna.swarkatha.data.ChapterSortOrder
@@ -29,10 +28,13 @@ import com.krishna.swarkatha.data.GlossaryCategory
 import com.krishna.swarkatha.data.GlossaryEntry
 import com.krishna.swarkatha.data.GlossaryMatch
 import com.krishna.swarkatha.data.GlossaryRule
+import com.krishna.swarkatha.data.GlossarySortOrder
+import com.krishna.swarkatha.data.HomeSortOrder
 import com.krishna.swarkatha.data.ManifestRepository
 import com.krishna.swarkatha.data.ManifestTools
 import com.krishna.swarkatha.data.PlayerUiState
 import com.krishna.swarkatha.data.PrefsStore
+import com.krishna.swarkatha.data.ReaderTheme
 import com.krishna.swarkatha.data.SpeakerRole
 import com.krishna.swarkatha.data.TtsVoiceInfo
 import com.krishna.swarkatha.data.VoicePreset
@@ -45,10 +47,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipEntry
@@ -74,14 +72,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile private var cachedPronOverrides: List<Pair<String, String>> = emptyList()
     private var activeSynthKey: String? = null
     private var activeSynthUtteranceId: String? = null
-    private var isPreloadEngineReady = false
-    private val MAX_PRELOAD_CHAPTERS = 10
+    @Volatile private var activeSynthEpoch: Long = 0L
+    @Volatile private var playbackEpoch: Long = 0L
+    @Volatile private var cacheEpoch: Long = 0L
+    private val MAX_PRELOAD_CHAPTERS = 2
     private var sleepTimerJob: Job? = null
     private var loadAlbumJob: Job? = null
     private var linePauseJob: Job? = null
     private var sfxFlashJob: Job? = null
     private var ruleHitsJob: Job? = null
-    private var statsTickerJob: Job? = null
     private val chaptersCache = HashMap<String, List<Chapter>>()
 
     private val _state = MutableStateFlow(PlayerUiState())
@@ -124,10 +123,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val ttsEngine = MultiVoiceTtsEngine(
         context = application,
         onReady = { voices, statusMsg -> handleTtsReady(voices, statusMsg) },
-        onPreloadEngineReady = {
-            isPreloadEngineReady = true
-            if (_state.value.preloadEnabled) pumpPreloadQueue()
-        },
         onUtteranceDone = { uttId -> handleUtteranceDone(uttId) },
         onSynthDone = { uttId, file -> handleSynthDone(uttId, file) },
         onError = { msg -> _state.update { it.copy(ttsStatusText = msg, isPlaying = false) } }
@@ -135,19 +130,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val mediaReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                PlaybackNotificationService.ACTION_TOGGLE_PLAY -> togglePlayPause()
-                PlaybackNotificationService.ACTION_PREV -> prevLine()
-                PlaybackNotificationService.ACTION_NEXT -> nextLine()
-                PlaybackNotificationService.ACTION_STOP -> pause()
-            }
+            handleMediaAction(intent?.action)
         }
     }
 
-    private fun dateKey(offsetDays: Int = 0): String {
-        val cal = Calendar.getInstance()
-        if (offsetDays != 0) cal.add(Calendar.DAY_OF_YEAR, offsetDays)
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    private fun handleMediaAction(action: String?) {
+        when (action) {
+            PlaybackNotificationService.ACTION_PLAY -> play()
+            PlaybackNotificationService.ACTION_PAUSE -> pause()
+            PlaybackNotificationService.ACTION_TOGGLE_PLAY -> togglePlayPause()
+            PlaybackNotificationService.ACTION_PREV -> prevLine()
+            PlaybackNotificationService.ACTION_NEXT -> nextLine()
+            PlaybackNotificationService.ACTION_STOP -> pause()
+        }
     }
 
     private fun loadCastForAlbum(albumId: String?): Pair<Boolean, Map<SpeakerRole, CastVoiceConfig>> {
@@ -175,8 +170,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     init {
         CrashLog.install(application)
         bgmSfx.configure(prefs.bgmEnabled, prefs.bgmVolume, prefs.sfxEnabled)
+        PlaybackNotificationService.onActionListener = { action ->
+            viewModelScope.launch(Dispatchers.Main.immediate) { handleMediaAction(action) }
+        }
         val filter = IntentFilter().apply {
             addAction(PlaybackNotificationService.ACTION_TOGGLE_PLAY)
+            addAction(PlaybackNotificationService.ACTION_PLAY)
+            addAction(PlaybackNotificationService.ACTION_PAUSE)
             addAction(PlaybackNotificationService.ACTION_PREV)
             addAction(PlaybackNotificationService.ACTION_NEXT)
             addAction(PlaybackNotificationService.ACTION_STOP)
@@ -196,6 +196,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
 
         _state.value = PlayerUiState(
+            homeSortOrder = prefs.homeSortOrder,
             bgmEnabled = prefs.bgmEnabled,
             bgmVolume = prefs.bgmVolume,
             sfxEnabled = prefs.sfxEnabled,
@@ -210,13 +211,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             hideEmptyGlossaryCategories = prefs.hideEmptyGlossaryCategories,
             scriptTapLookupEnabled = prefs.scriptTapLookupEnabled,
             scriptFontSizeSp = prefs.scriptFontSizeSp,
+            readerTheme = prefs.readerTheme,
+            readerFontSizeSp = prefs.readerFontSizeSp,
+            readerLineSpacing = prefs.readerLineSpacing,
+            readerMarginDp = prefs.readerMarginDp,
+            readerParagraphGapDp = prefs.readerParagraphGapDp,
+            readerUseSerif = prefs.readerUseSerif,
+            readerShowSpeakers = prefs.readerShowSpeakers,
+            readerKeepScreenOn = prefs.readerKeepScreenOn,
+            readerExtraDim = prefs.readerExtraDim,
             chapterSortOrder = prefs.chapterSortOrder,
+            lastGlossaryTab = prefs.lastGlossaryTab,
+            lastGlossarySort = prefs.lastGlossarySort,
             preloadEnabled = prefs.preloadEnabled,
+            preloadCacheCapMb = prefs.preloadCacheCapMb,
             wakeLockEnabled = prefs.wakeLockEnabled,
             isBatteryUnrestricted = checkBatteryUnrestricted(),
             castConfigs = cast,
-            listeningStats = prefs.loadListeningStats(dateKey()),
-            bookmarks = prefs.loadBookmarks(),
             lastCrashLog = CrashLog.read(application)
         )
 
@@ -312,6 +323,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         val loaded = repo.loadChapters(albumId)
         synchronized(chaptersCache) {
+            // Keep strictly ONE novel's chapters in RAM to prevent massive memory bloat!
+            chaptersCache.clear()
             chaptersCache[albumId] = loaded
         }
         return loaded
@@ -329,7 +342,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (perAlbum != null && chapters.any { it.id == perAlbum }) return perAlbum
         val global = prefs.lastChapterId
         if (global != null && global.startsWith("${albumId}__") && chapters.any { it.id == global }) return global
-        // Fallback to the highest chapter that has non-zero saved line progress
         val furthest = chapters.lastOrNull { prefs.getChapterLine(it.id) > 0 }
         return furthest?.id ?: chapters.first().id
     }
@@ -354,19 +366,50 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun indexExistingPreloadFiles() {
+        if (!_state.value.preloadEnabled) {
+            clearPreloadCache()
+            return
+        }
+        val capBytes = _state.value.preloadCacheCapMb.toLong() * 1024L * 1024L
         var bytes = 0L
         preloadDir.listFiles()?.forEach { f ->
             if (f.isFile && f.name.startsWith("pre_") && f.name.endsWith(".wav")) {
                 val len = f.length()
-                if (len > 100L) {
+                if (len > 100L && bytes + len <= capBytes) {
                     val base = f.name.removePrefix("pre_").removeSuffix(".wav")
                     preloadedFiles[base] = f
                     bytes += len
+                } else {
+                    runCatching { f.delete() }
                 }
             }
         }
         preloadBytes.set(bytes)
         updatePreloadBadge()
+    }
+
+    private fun evictStaleChapterCache(keepChapterIds: Set<String>) {
+        val toDelete = mutableListOf<File>()
+        val it = preloadedFiles.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            val chId = e.key.substringBeforeLast("__")
+            if (!keepChapterIds.contains(chId)) {
+                toDelete.add(e.value)
+                it.remove()
+            }
+        }
+        if (toDelete.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                var removedBytes = 0L
+                toDelete.forEach { f ->
+                    removedBytes += f.length()
+                    runCatching { f.delete() }
+                }
+                preloadBytes.updateAndGet { cur -> (cur - removedBytes).coerceAtLeast(0L) }
+                updatePreloadBadge()
+            }
+        }
     }
 
     private fun updatePreloadBadge() {
@@ -377,7 +420,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(preloadedAhead = 0, preloadedChaptersCount = 0, preloadCacheBytes = preloadBytes.get()) }
             return
         }
-        // Pure in-memory lookup — zero disk stat() calls on the UI thread!
         var totalLines = 0
         var fullChapters = 0
         val endIdx = (curChIdx + MAX_PRELOAD_CHAPTERS).coerceAtMost(chapters.size)
@@ -398,10 +440,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun clearPreloadCache() {
+        cacheEpoch++
         activeSynthKey = null
         activeSynthUtteranceId = null
         ttsEngine.stopPreload()
-        releaseWakeLock()
+        releaseWakeLockIfIdle()
         preloadedFiles.clear()
         preloadBytes.set(0L)
         _state.update { it.copy(preloadedAhead = 0, preloadedChaptersCount = 0, preloadCacheBytes = 0L, isPreloadingActive = false) }
@@ -424,9 +467,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         return text
     }
 
+    /**
+     * Single-engine preload queue:
+     * Only runs when preloadEnabled is ON, capped at MAX_PRELOAD_CHAPTERS (2) and preloadCacheCapMb,
+     * and strictly when the single TTS engine is idle (not currently speaking live!).
+     */
     private fun pumpPreloadQueue() {
         val st = _state.value
-        if (!st.preloadEnabled || !isPreloadEngineReady || activeSynthKey != null) return
+        if (!st.preloadEnabled || !ttsEngine.isEngineReady() || ttsEngine.isBusyWithLiveSpeech() || activeSynthKey != null) return
+        val capBytes = st.preloadCacheCapMb.toLong() * 1024L * 1024L
+        if (preloadBytes.get() >= capBytes) {
+            _state.update { it.copy(isPreloadingActive = false) }
+            releaseWakeLockIfIdle()
+            updatePreloadBadge()
+            return
+        }
         val chapters = st.chapters
         val curChIdx = chapters.indexOfFirst { it.id == st.currentChapter?.id }
         if (curChIdx < 0) {
@@ -436,6 +491,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val endIdx = (curChIdx + MAX_PRELOAD_CHAPTERS).coerceAtMost(chapters.size)
+        val keepIds = (curChIdx until endIdx).map { chapters[it].id }.toSet()
+        evictStaleChapterCache(keepIds)
+
         for (ci in curChIdx until endIdx) {
             val ch = chapters[ci]
             val startLine = if (ci == curChIdx) (st.currentLineIndex + 1) else 0
@@ -450,6 +508,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
                 activeSynthKey = key
                 activeSynthUtteranceId = uttId
+                activeSynthEpoch = cacheEpoch
                 acquireWakeLock()
                 _state.update { it.copy(isPreloadingActive = true) }
 
@@ -465,30 +524,41 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 return
             }
         }
-        // All 10 chapters ahead are fully preloaded!
         _state.update { it.copy(isPreloadingActive = false) }
         releaseWakeLockIfIdle()
         updatePreloadBadge()
     }
 
     private fun handleSynthDone(utteranceId: String, file: File?) {
-        if (utteranceId != activeSynthUtteranceId) return
+        if (utteranceId != activeSynthUtteranceId) {
+            runCatching { file?.delete() }
+            return
+        }
         val key = activeSynthKey
+        val epochAtStart = activeSynthEpoch
         activeSynthKey = null
         activeSynthUtteranceId = null
 
-        if (key != null && file != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                val len = if (file.exists()) file.length() else 0L
-                if (len > 100L) {
-                    if (preloadedFiles.put(key, file) == null) {
-                        preloadBytes.addAndGet(len)
-                    }
-                }
-                updatePreloadBadge()
-            }
+        if (key == null || file == null || epochAtStart != cacheEpoch || !_state.value.preloadEnabled) {
+            runCatching { file?.delete() }
+            _state.update { it.copy(isPreloadingActive = false) }
+            releaseWakeLockIfIdle()
+            return
         }
-        if (_state.value.preloadEnabled) {
+
+        val capBytes = _state.value.preloadCacheCapMb.toLong() * 1024L * 1024L
+        viewModelScope.launch(Dispatchers.IO) {
+            val len = if (file.exists()) file.length() else 0L
+            if (len > 100L && preloadBytes.get() + len <= capBytes && epochAtStart == cacheEpoch) {
+                if (preloadedFiles.put(key, file) == null) {
+                    preloadBytes.addAndGet(len)
+                }
+            } else {
+                runCatching { file.delete() }
+            }
+            updatePreloadBadge()
+        }
+        if (_state.value.preloadEnabled && !ttsEngine.isBusyWithLiveSpeech() && preloadBytes.get() < capBytes) {
             pumpPreloadQueue()
         } else {
             _state.update { it.copy(isPreloadingActive = false) }
@@ -496,9 +566,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun triggerPreload10Chapters() {
+    fun triggerPreload2Chapters() {
         prefs.preloadEnabled = true
-        _state.update { it.copy(preloadEnabled = true, infoMessage = "Preloading up to 10 chapters in background...") }
+        _state.update { it.copy(preloadEnabled = true, toastMessage = "Preloading up to 2 chapters (single engine, ${it.preloadCacheCapMb} MB cap)") }
         pumpPreloadQueue()
     }
 
@@ -508,11 +578,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (enabled) {
             pumpPreloadQueue()
         } else {
-            ttsEngine.stopPreload()
-            activeSynthKey = null
-            activeSynthUtteranceId = null
-            _state.update { it.copy(isPreloadingActive = false) }
-            releaseWakeLockIfIdle()
+            clearPreloadCache()
+        }
+    }
+
+    fun setPreloadCacheCapMb(mb: Int) {
+        val clamped = mb.coerceIn(10, 100)
+        prefs.preloadCacheCapMb = clamped
+        _state.update { it.copy(preloadCacheCapMb = clamped, toastMessage = "Cache cap set to $clamped MB") }
+        if (preloadBytes.get() > clamped.toLong() * 1024L * 1024L) {
+            clearPreloadCache()
         }
     }
 
@@ -522,27 +597,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (!enabled) releaseWakeLock() else if (_state.value.isPreloadingActive) acquireWakeLock()
     }
 
+    fun trimMemory() {
+        if (!_state.value.isPlaying) {
+            clearPreloadCache()
+        }
+        PlaybackNotificationService.trimMemory()
+    }
+
     private fun releaseVoicePlayer() {
         runCatching {
+            voicePlayer?.setOnCompletionListener(null)
+            voicePlayer?.setOnErrorListener(null)
             voicePlayer?.stop()
             voicePlayer?.release()
         }
         voicePlayer = null
     }
 
-    private fun scheduleAutoAdvance() {
+    private fun scheduleAutoAdvance(expectedEpoch: Long = playbackEpoch) {
         val st = _state.value
-        if (!st.isPlaying) return
+        if (!st.isPlaying || expectedEpoch != playbackEpoch) return
         val allowNextChapter = st.autoNextChapter && !st.sleepTimerEndOfChapter
         val pauseMs = st.linePauseMs.toLong().coerceIn(0L, 1200L)
         linePauseJob?.cancel()
         if (pauseMs <= 0L) {
+            if (expectedEpoch != playbackEpoch) return
             if (_state.value.repeatLineEnabled) speakCurrentLine()
             else advanceLine(autoNextChapter = allowNextChapter, stopOnEndOfChapter = st.sleepTimerEndOfChapter)
         } else {
             linePauseJob = viewModelScope.launch {
                 delay(pauseMs)
-                if (_state.value.isPlaying) {
+                if (_state.value.isPlaying && expectedEpoch == playbackEpoch) {
                     if (_state.value.repeatLineEnabled) speakCurrentLine()
                     else advanceLine(
                         autoNextChapter = _state.value.autoNextChapter && !_state.value.sleepTimerEndOfChapter,
@@ -553,7 +638,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun playWavFile(file: File): Boolean {
+    private fun playWavFile(file: File, expectedEpoch: Long): Boolean {
         releaseVoicePlayer()
         return runCatching {
             val mp = MediaPlayer().apply {
@@ -566,10 +651,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 setWakeMode(getApplication(), PowerManager.PARTIAL_WAKE_LOCK)
                 setDataSource(file.absolutePath)
                 setOnCompletionListener {
-                    if (_state.value.isPlaying) scheduleAutoAdvance()
+                    if (_state.value.isPlaying && expectedEpoch == playbackEpoch) {
+                        scheduleAutoAdvance(expectedEpoch)
+                    }
                 }
                 setOnErrorListener { _, _, _ ->
-                    if (_state.value.isPlaying) scheduleAutoAdvance()
+                    if (_state.value.isPlaying && expectedEpoch == playbackEpoch) {
+                        scheduleAutoAdvance(expectedEpoch)
+                    }
                     true
                 }
                 prepare()
@@ -585,9 +674,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val ch = st.currentChapter ?: return
         val albumTitle = st.selectedAlbum?.title ?: "SwarKatha"
         val line = st.currentLine
-        val title = "$albumTitle • Ch ${ch.number}"
-        val subtitle = "${line?.role?.code ?: "N"}: ${line?.text?.take(42) ?: ch.title}"
-        PlaybackNotificationService.update(getApplication(), title, subtitle, st.isPlaying, artist = st.selectedAlbum?.title ?: "SwarKatha", coverPath = st.selectedAlbum?.coverPath)
+        val title = "$albumTitle • Ep ${ch.number}"
+        val subtitle = "${line?.role?.code ?: "N"}: ${line?.text?.take(46) ?: ch.title}"
+        PlaybackNotificationService.update(
+            context = getApplication(),
+            title = title,
+            subtitle = subtitle,
+            isPlaying = st.isPlaying,
+            artist = st.selectedAlbum?.title ?: "SwarKatha",
+            coverPath = st.selectedAlbum?.coverPath,
+            progress = st.currentLineIndex,
+            maxProgress = ch.lineCount
+        )
     }
 
     private fun handleTtsReady(voices: List<TtsVoiceInfo>, statusMsg: String) {
@@ -612,7 +710,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update {
             it.copy(isTtsReady = true, ttsStatusText = statusMsg, availableVoices = voices, castConfigs = updatedCast)
         }
-        if (isPreloadEngineReady && _state.value.preloadEnabled) pumpPreloadQueue()
+        if (_state.value.preloadEnabled && !ttsEngine.isBusyWithLiveSpeech()) pumpPreloadQueue()
     }
 
     private fun handleUtteranceDone(utteranceId: String) {
@@ -884,6 +982,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectChapter(chapterId: String, startPlaying: Boolean = true) {
         val target = _state.value.chapters.firstOrNull { it.id == chapterId } ?: return
+        val changedChapter = chapterId != _state.value.currentChapterId
+        playbackEpoch++
+        linePauseJob?.cancel()
+        activeUtteranceId = null
+        releaseVoicePlayer()
+        ttsEngine.stop()
+        if (changedChapter) {
+            // Never play stale cached audio when jumping to a different chapter
+            clearPreloadCache()
+        }
         val savedLine = (_state.value.chapterProgress[chapterId] ?: 0).coerceIn(0, (target.lineCount - 1).coerceAtLeast(0))
         val curAlbumId = _state.value.selectedAlbumId
         if (curAlbumId != null) prefs.setLastChapterForAlbum(curAlbumId, chapterId) else prefs.lastChapterId = chapterId
@@ -898,7 +1006,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         updatePreloadBadge()
         if (startPlaying) {
             requestAudioFocus()
-            startStatsTicker()
             speakCurrentLine()
         } else {
             pause()
@@ -927,24 +1034,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun startStatsTicker() {
-        if (statsTickerJob?.isActive == true) return
-        statsTickerJob = viewModelScope.launch(Dispatchers.IO) {
-            while (_state.value.isPlaying) {
-                delay(5_000L)
-                if (_state.value.isPlaying) {
-                    val updated = prefs.addListeningSeconds(5L, dateKey(), dateKey(-1))
-                    _state.update { it.copy(listeningStats = updated) }
-                }
-            }
-        }
-    }
-
-    private fun stopStatsTicker() {
-        statsTickerJob?.cancel()
-        statsTickerJob = null
-    }
-
     fun togglePlayPause() {
         if (_state.value.isPlaying) pause() else play()
     }
@@ -952,10 +1041,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun play() {
         if (_state.value.currentChapter == null) return
         pausedByAudioFocus = false
+        playbackEpoch++
         requestAudioFocus()
         _state.update { it.copy(isPlaying = true) }
         acquireWakeLock()
-        startStatsTicker()
         speakCurrentLine()
     }
 
@@ -965,7 +1054,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun pauseInternal(abandonFocus: Boolean) {
-        stopStatsTicker()
+        playbackEpoch++
         persistPlaybackPositionNow()
         linePauseJob?.cancel()
         activeUtteranceId = null
@@ -981,7 +1070,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun seekToLine(index: Int, autoPlay: Boolean = true) {
         val chapter = _state.value.currentChapter ?: return
         val clamped = index.coerceIn(0, (chapter.lineCount - 1).coerceAtLeast(0))
+        playbackEpoch++
         linePauseJob?.cancel()
+        activeUtteranceId = null
+        releaseVoicePlayer()
+        ttsEngine.stopLive()
         prefs.setChapterLine(chapter.id, clamped)
         val shouldPlay = autoPlay || _state.value.isPlaying
         val nextProgress = _state.value.chapterProgress + (chapter.id to clamped)
@@ -1005,9 +1098,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         updatePreloadBadge()
         if (shouldPlay) {
             requestAudioFocus()
-            startStatsTicker()
             speakCurrentLine()
+        } else {
+            syncNotification()
         }
+    }
+
+    fun skipLines(delta: Int) {
+        val ch = _state.value.currentChapter ?: return
+        val target = (_state.value.currentLineIndex + delta).coerceIn(0, (ch.lineCount - 1).coerceAtLeast(0))
+        seekToLine(target, autoPlay = _state.value.isPlaying)
     }
 
     fun markChapterCompleted(chapterId: String) {
@@ -1153,9 +1253,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val curChIdx = state.chapters.indexOfFirst { it.id == chapter.id }
             val nextCh = state.chapters.getOrNull(curChIdx + 1)
             if (nextCh != null) {
+                playbackEpoch++
                 val curAlbumId = state.selectedAlbumId
                 if (curAlbumId != null) prefs.setLastChapterForAlbum(curAlbumId, nextCh.id) else prefs.lastChapterId = nextCh.id
                 prefs.setChapterLine(nextCh.id, 0)
+                // Only keep current + next chapter cached (never previous chapter!)
+                val keepIds = setOfNotNull(nextCh.id, state.chapters.getOrNull(curChIdx + 2)?.id)
+                evictStaleChapterCache(keepIds)
                 _state.update {
                     it.copy(
                         currentChapterId = nextCh.id,
@@ -1177,7 +1281,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val state = _state.value
         val line = state.currentLine ?: return
         val chapter = state.currentChapter ?: return
+        if (chapter.id != state.currentChapterId && state.currentChapterId != null) return
         val config = state.castConfigs[line.role] ?: CastVoiceConfig(rate = line.role.defaultRate, pitch = line.role.defaultPitch)
+        val epoch = playbackEpoch
 
         prefs.setChapterLine(chapter.id, line.index)
         bgmSfx.playBgm(line.bgm)
@@ -1192,21 +1298,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         syncNotification()
 
-        // Always keep background preload engine synthesizing upcoming 10 chapters independently!
-        if (state.preloadEnabled) pumpPreloadQueue()
-
-        val cachedFile = preloadedFiles[lineCacheKey(chapter.id, line.index)]
+        val key = lineCacheKey(chapter.id, line.index)
+        val cachedFile = if (state.preloadEnabled) preloadedFiles[key] else null
         if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 100L) {
             activeUtteranceId = null
             ttsEngine.stopLive()
-            if (playWavFile(cachedFile)) {
+            if (playWavFile(cachedFile, epoch)) {
+                // Single engine is now completely idle while MediaPlayer plays the cached WAV — preload next line!
+                if (state.preloadEnabled) pumpPreloadQueue()
                 updatePreloadBadge()
                 return
             }
         }
 
-        // Instant live fallback (preloadTts keeps running independently in background!)
+        // Instant live speech on our single TTS engine (always takes priority over background preload!)
         releaseVoicePlayer()
+        activeSynthKey = null
+        activeSynthUtteranceId = null
         val uttId = "utt_${chapter.id}_${line.index}_${System.nanoTime()}"
         activeUtteranceId = uttId
         val spoken = prepareTextForSpeech(line.text, state)
@@ -1216,15 +1324,81 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateSearch(query: String) = _state.update { it.copy(searchQuery = query) }
 
+    fun setHomeSortOrder(order: HomeSortOrder) {
+        prefs.homeSortOrder = order
+        _state.update { it.copy(homeSortOrder = order) }
+    }
+
     fun setChapterSortOrder(order: ChapterSortOrder) {
         prefs.chapterSortOrder = order
         _state.update { it.copy(chapterSortOrder = order) }
+    }
+
+    fun setLastGlossaryTab(tab: Int) {
+        val clamped = tab.coerceIn(0, 2)
+        prefs.lastGlossaryTab = clamped
+        _state.update { it.copy(lastGlossaryTab = clamped) }
+    }
+
+    fun setLastGlossarySort(order: GlossarySortOrder) {
+        prefs.lastGlossarySort = order
+        _state.update { it.copy(lastGlossarySort = order) }
     }
 
     fun adjustScriptFontSize(deltaSp: Float) {
         val next = (_state.value.scriptFontSizeSp + deltaSp).coerceIn(13f, 26f)
         prefs.scriptFontSizeSp = next
         _state.update { it.copy(scriptFontSizeSp = next) }
+    }
+
+    fun setReaderTheme(theme: ReaderTheme) {
+        prefs.readerTheme = theme
+        _state.update { it.copy(readerTheme = theme) }
+    }
+
+    fun setReaderFontSizeSp(sp: Float) {
+        val next = sp.coerceIn(13f, 28f)
+        prefs.readerFontSizeSp = next
+        _state.update { it.copy(readerFontSizeSp = next) }
+    }
+
+    fun setReaderLineSpacing(mult: Float) {
+        val next = mult.coerceIn(1.2f, 2.0f)
+        prefs.readerLineSpacing = next
+        _state.update { it.copy(readerLineSpacing = next) }
+    }
+
+    fun setReaderMarginDp(dp: Int) {
+        val next = dp.coerceIn(10, 40)
+        prefs.readerMarginDp = next
+        _state.update { it.copy(readerMarginDp = next) }
+    }
+
+    fun setReaderParagraphGapDp(dp: Int) {
+        val next = dp.coerceIn(6, 26)
+        prefs.readerParagraphGapDp = next
+        _state.update { it.copy(readerParagraphGapDp = next) }
+    }
+
+    fun setReaderUseSerif(useSerif: Boolean) {
+        prefs.readerUseSerif = useSerif
+        _state.update { it.copy(readerUseSerif = useSerif) }
+    }
+
+    fun setReaderShowSpeakers(show: Boolean) {
+        prefs.readerShowSpeakers = show
+        _state.update { it.copy(readerShowSpeakers = show) }
+    }
+
+    fun setReaderKeepScreenOn(keepOn: Boolean) {
+        prefs.readerKeepScreenOn = keepOn
+        _state.update { it.copy(readerKeepScreenOn = keepOn) }
+    }
+
+    fun setReaderExtraDim(dim: Float) {
+        val next = dim.coerceIn(0f, 0.7f)
+        prefs.readerExtraDim = next
+        _state.update { it.copy(readerExtraDim = next) }
     }
 
     fun updateApplyGlossaryLive(enabled: Boolean) {
@@ -1696,65 +1870,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(lastCrashLog = null, toastMessage = "Crash log cleared") }
     }
 
-    fun toggleBookmark(lineIndex: Int = _state.value.currentLineIndex, note: String = "") {
-        val ch = _state.value.currentChapter ?: return
-        val line = ch.lines.getOrNull(lineIndex) ?: return
-        val key = "${ch.id}__${lineIndex}"
-        val existing = _state.value.bookmarks
-        val removing = existing.any { it.id == key }
-        val updated = if (removing) {
-            existing.filterNot { it.id == key }
-        } else {
-            listOf(
-                BookmarkItem(
-                    id = key,
-                    chapterId = ch.id,
-                    chapterNumber = ch.number,
-                    chapterTitle = ch.title,
-                    lineIndex = lineIndex,
-                    text = line.text,
-                    roleCode = line.role.code,
-                    albumId = ch.albumId.ifBlank { _state.value.selectedAlbumId.orEmpty() },
-                    createdAt = System.currentTimeMillis(),
-                    note = note.trim()
-                )
-            ) + existing
-        }
-        prefs.saveBookmarks(updated)
-        _state.update {
-            it.copy(
-                bookmarks = updated,
-                toastMessage = if (removing) "Bookmark removed" else "Bookmarked Ep ${ch.number} • Line ${lineIndex + 1}"
-            )
-        }
-    }
-
-    fun updateBookmarkNote(bookmarkId: String, note: String) {
-        val updated = _state.value.bookmarks.map {
-            if (it.id == bookmarkId) it.copy(note = note.trim()) else it
-        }
-        prefs.saveBookmarks(updated)
-        _state.update { it.copy(bookmarks = updated, toastMessage = "Bookmark note saved") }
-    }
-
-    fun removeBookmark(bookmark: BookmarkItem) {
-        val updated = _state.value.bookmarks.filterNot { it.id == bookmark.id }
-        prefs.saveBookmarks(updated)
-        _state.update { it.copy(bookmarks = updated, toastMessage = "Bookmark removed") }
-    }
-
-    fun clearBookmarksForAlbum(albumId: String) {
-        val updated = _state.value.bookmarks.filterNot {
-            val bAlbum = it.albumId.ifBlank { it.chapterId.substringBefore("__", "") }
-            bAlbum == albumId
-        }
-        prefs.saveBookmarks(updated)
-        _state.update { it.copy(bookmarks = updated, toastMessage = "Cleared novel bookmarks") }
-    }
-
     fun jumpToMatch(chapterId: String, lineIndex: Int, startPlaying: Boolean = false) {
         val chExists = _state.value.chapters.any { it.id == chapterId }
         if (!chExists) return
+        val changedChapter = chapterId != _state.value.currentChapterId
+        playbackEpoch++
+        linePauseJob?.cancel()
+        activeUtteranceId = null
+        releaseVoicePlayer()
+        ttsEngine.stop()
+        if (changedChapter) clearPreloadCache()
         val curAlbumId = _state.value.selectedAlbumId
         if (curAlbumId != null) prefs.setLastChapterForAlbum(curAlbumId, chapterId)
         prefs.setChapterLine(chapterId, lineIndex)
@@ -1768,64 +1893,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         updatePreloadBadge()
-        if (startPlaying) speakCurrentLine()
-    }
-
-    fun jumpToBookmark(bookmark: BookmarkItem) {
-        val bAlbumId = bookmark.albumId.ifBlank { bookmark.chapterId.substringBefore("__", "") }
-        if (bAlbumId.isNotBlank() && bAlbumId != _state.value.selectedAlbumId) {
-            val targetAlbum = _state.value.albums.firstOrNull { it.id == bAlbumId } ?: return
-            pause()
-            clearPreloadCache()
-            ruleHitsJob?.cancel()
-            cachedPronOverrides = emptyList()
-            val (useCustom, albumCast) = loadCastForAlbum(targetAlbum.id)
-            val hidden = prefs.isGlossaryHiddenForAlbum(targetAlbum.id)
-            val pinned = prefs.getPinnedGlossaryIds(targetAlbum.id)
-            _state.update {
-                it.copy(
-                    glossaryEntries = emptyList(),
-                    glossaryRules = emptyList(),
-                    glossaryRuleHits = emptyMap(),
-                    hideGlossaryForAlbum = hidden,
-                    pinnedGlossaryIds = pinned,
-                    useCustomVoiceProfile = useCustom,
-                    castConfigs = albumCast,
-                    auditReport = null
-                )
-            }
-            viewModelScope.launch(Dispatchers.IO) {
-                val chapters = loadChaptersCached(targetAlbum.id)
-                val entries = repo.loadGlossaryEntries(targetAlbum.id)
-                rebuildPronOverrideCache(entries)
-                val albumRules = repo.loadAlbumRules(targetAlbum.id) ?: emptyList()
-                bgmSfx.loadAlbumAudio(targetAlbum.bgmDirPath, targetAlbum.sfxDirPath)
-                val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
-                val targetCh = chapters.firstOrNull { it.id == bookmark.chapterId }
-                val clampedLine = targetCh?.let { bookmark.lineIndex.coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) } ?: 0
-                prefs.setLastChapterForAlbum(targetAlbum.id, bookmark.chapterId)
-                prefs.setChapterLine(bookmark.chapterId, clampedLine)
-                val nextProgress = progress + (bookmark.chapterId to clampedLine)
-                val pct = computeAlbumProgressPct(chapters, nextProgress)
-                prefs.setAlbumProgressPct(targetAlbum.id, pct)
-                _state.update {
-                    it.copy(
-                        selectedAlbumId = targetAlbum.id,
-                        chapters = chapters,
-                        currentChapterId = targetCh?.id ?: chapters.firstOrNull()?.id,
-                        currentLineIndex = clampedLine,
-                        activeBgm = targetCh?.lines?.getOrNull(clampedLine)?.bgm ?: targetCh?.dominantBgm ?: "calm",
-                        chapterProgress = nextProgress,
-                        albumProgressPct = it.albumProgressPct + (targetAlbum.id to pct),
-                        glossaryEntries = entries,
-                        glossaryRules = albumRules
-                    )
-                }
-                refreshRuleHitsAsync(albumRules)
-            }
-            return
+        if (startPlaying) {
+            requestAudioFocus()
+            speakCurrentLine()
+        } else {
+            syncNotification()
         }
-        jumpToMatch(bookmark.chapterId, bookmark.lineIndex, startPlaying = false)
     }
 
     fun exportBackup(destUri: Uri) {
@@ -1915,7 +1988,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         pinnedGlossaryIds = pinned,
                         useCustomVoiceProfile = useCustom,
                         castConfigs = albumCast,
-                        bookmarks = prefs.loadBookmarks(),
                         applyGlossaryLive = prefs.applyGlossaryLive,
                         linePauseMs = prefs.linePauseMs,
                         autoNextChapter = prefs.autoNextChapter,
@@ -1926,8 +1998,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         hideEmptyGlossaryCategories = prefs.hideEmptyGlossaryCategories,
                         scriptTapLookupEnabled = prefs.scriptTapLookupEnabled,
                         scriptFontSizeSp = prefs.scriptFontSizeSp,
+                        readerTheme = prefs.readerTheme,
+                        readerFontSizeSp = prefs.readerFontSizeSp,
+                        readerLineSpacing = prefs.readerLineSpacing,
+                        readerMarginDp = prefs.readerMarginDp,
+                        readerParagraphGapDp = prefs.readerParagraphGapDp,
+                        readerUseSerif = prefs.readerUseSerif,
+                        readerShowSpeakers = prefs.readerShowSpeakers,
+                        readerKeepScreenOn = prefs.readerKeepScreenOn,
+                        readerExtraDim = prefs.readerExtraDim,
+                        homeSortOrder = prefs.homeSortOrder,
                         chapterSortOrder = prefs.chapterSortOrder,
-                        listeningStats = prefs.loadListeningStats(dateKey()),
+                        lastGlossaryTab = prefs.lastGlossaryTab,
+                        lastGlossarySort = prefs.lastGlossarySort,
+                        preloadEnabled = prefs.preloadEnabled,
+                        preloadCacheCapMb = prefs.preloadCacheCapMb,
                         auditReport = null,
                         infoMessage = "Backup restored (${albums.size} album(s))."
                     )
@@ -2007,7 +2092,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         persistPlaybackPositionNow()
-        stopStatsTicker()
+        PlaybackNotificationService.onActionListener = null
         abandonAudioFocus()
         super.onCleared()
         sleepTimerJob?.cancel()

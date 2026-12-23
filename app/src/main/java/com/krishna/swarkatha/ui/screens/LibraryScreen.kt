@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -40,8 +41,10 @@ import androidx.compose.ui.unit.sp
 import com.krishna.swarkatha.data.AlbumPack
 import com.krishna.swarkatha.data.Chapter
 import com.krishna.swarkatha.data.ChapterSortOrder
+import com.krishna.swarkatha.data.HomeSortOrder
 import com.krishna.swarkatha.data.PlayerUiState
 import com.krishna.swarkatha.ui.components.AlbumCoverImage
+import com.krishna.swarkatha.ui.components.CleanSearchField
 import com.krishna.swarkatha.ui.components.PlayingBars
 import com.krishna.swarkatha.ui.components.formatDurationEstimate
 import com.krishna.swarkatha.ui.theme.*
@@ -55,7 +58,7 @@ import kotlin.math.roundToInt
 /**
  * Ultra-clean Home screen: Greeting + Import + Settings, Jump Back In card,
  * and a 2-column Novels grid with subtle progress bars and long-press/menu actions.
- * Glossary & Bookmarks intentionally live on dedicated pages (never cluttering Home).
+ * Glossary intentionally lives on a dedicated page (never cluttering Home).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -63,6 +66,7 @@ fun HomeScreen(
     state: PlayerUiState,
     onImportNewPack: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSetHomeSort: (HomeSortOrder) -> Unit,
     onOpenNovel: (AlbumPack) -> Unit,
     onOpenNovelDetails: (AlbumPack) -> Unit,
     onUpdateAlbumZip: (AlbumPack) -> Unit,
@@ -72,6 +76,16 @@ fun HomeScreen(
     val activeAlbum = state.selectedAlbum
     val currentCh = state.currentChapter
     var confirmDeleteAlbum by remember { mutableStateOf<AlbumPack?>(null) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+
+    val sortedAlbums = remember(state.albums, state.homeSortOrder, state.albumProgressPct) {
+        when (state.homeSortOrder) {
+            HomeSortOrder.RECENT -> state.albums
+            HomeSortOrder.TITLE -> state.albums.sortedBy { it.title.lowercase() }
+            HomeSortOrder.CHAPTERS -> state.albums.sortedByDescending { it.chapterCount }
+            HomeSortOrder.PROGRESS -> state.albums.sortedByDescending { state.albumProgressPct[it.id] ?: 0f }
+        }
+    }
 
     val greeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
@@ -224,19 +238,74 @@ fun HomeScreen(
                 }
             }
 
-            // Section Title
+            // Section Title + Compact Sort Icon
             item(span = { GridItemSpan(2) }) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Your Novels", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("${state.albums.size}", color = TextMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Your Novels", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("${state.albums.size}", color = TextMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (state.albums.size > 1) {
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { sortMenuExpanded = true }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    state.homeSortOrder.label,
+                                    color = AccentAmber,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Icon(
+                                    Icons.Rounded.Sort,
+                                    contentDescription = "Sort novels",
+                                    tint = AccentAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = sortMenuExpanded,
+                                onDismissRequest = { sortMenuExpanded = false },
+                                modifier = Modifier.background(CardElevated)
+                            ) {
+                                HomeSortOrder.entries.forEach { order ->
+                                    val active = state.homeSortOrder == order
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                order.label,
+                                                color = if (active) AccentAmber else TextPrimary,
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        trailingIcon = if (active) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            sortMenuExpanded = false
+                                            onSetHomeSort(order)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            if (state.albums.isEmpty()) {
+            if (sortedAlbums.isEmpty()) {
                 item(span = { GridItemSpan(2) }) {
                     Surface(
                         shape = RoundedCornerShape(22.dp),
@@ -270,7 +339,7 @@ fun HomeScreen(
                     }
                 }
             } else {
-                items(state.albums, key = { it.id }) { album ->
+                items(sortedAlbums, key = { it.id }) { album ->
                     val pct = (state.albumProgressPct[album.id] ?: 0f).coerceIn(0f, 1f)
                     val isActive = album.id == state.selectedAlbumId
                     var menuExpanded by remember { mutableStateOf(false) }
@@ -418,20 +487,20 @@ fun HomeScreen(
 @Composable
 fun NovelScreen(
     state: PlayerUiState,
+    listState: LazyListState = rememberLazyListState(),
     onBack: () -> Unit,
     onSearchChange: (String) -> Unit,
     onSelectChapter: (Chapter) -> Unit,
     onMarkChapterCompleted: (Chapter) -> Unit,
     onResetChapterProgress: (Chapter) -> Unit,
     onSetSortOrder: (ChapterSortOrder) -> Unit,
+    onOpenReader: () -> Unit,
     onOpenGlossary: () -> Unit,
-    onOpenBookmarks: () -> Unit,
     onOpenDetails: () -> Unit,
     onUpdateAlbumZip: () -> Unit,
     onResumeClick: () -> Unit
 ) {
     val album = state.selectedAlbum
-    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var moodFilter by remember { mutableStateOf("all") }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -553,6 +622,11 @@ fun NovelScreen(
                             onDismissRequest = { showOverflowMenu = false },
                             modifier = Modifier.background(CardElevated)
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Reader Mode", color = TextPrimary) },
+                                leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
+                                onClick = { showOverflowMenu = false; onOpenReader() }
+                            )
                             if (!state.hideGlossaryForAlbum) {
                                 DropdownMenuItem(
                                     text = { Text("Glossary", color = TextPrimary) },
@@ -560,11 +634,6 @@ fun NovelScreen(
                                     onClick = { showOverflowMenu = false; onOpenGlossary() }
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text("Bookmarks", color = TextPrimary) },
-                                leadingIcon = { Icon(Icons.Rounded.Bookmarks, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
-                                onClick = { showOverflowMenu = false; onOpenBookmarks() }
-                            )
                             DropdownMenuItem(
                                 text = { Text("Novel Details", color = TextPrimary) },
                                 leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
@@ -581,30 +650,14 @@ fun NovelScreen(
                 }
             }
 
-            // Expandable Search Bar
+            // Expandable Search Bar (unclipped)
             item {
                 AnimatedVisibility(visible = searchExpanded) {
-                    OutlinedTextField(
+                    CleanSearchField(
                         value = state.searchQuery,
                         onValueChange = onSearchChange,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(50.dp),
-                        singleLine = true,
-                        placeholder = { Text("Search episodes or script lines...", color = TextMuted, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp)) },
-                        trailingIcon = if (state.searchQuery.isNotEmpty()) {
-                            {
-                                IconButton(onClick = { onSearchChange("") }) {
-                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        } else null,
-                        shape = RoundedCornerShape(50),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentAmber.copy(alpha = 0.7f),
-                            unfocusedBorderColor = GlassStroke,
-                            focusedContainerColor = CardSurface,
-                            unfocusedContainerColor = CardSurface
-                        )
+                        placeholder = "Search episodes or script lines...",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -618,7 +671,7 @@ fun NovelScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             AlbumCoverImage(
                                 coverPath = album?.coverPath,
                                 contentDescription = album?.title,
@@ -641,18 +694,35 @@ fun NovelScreen(
                                     fontSize = 11.5.sp
                                 )
                             }
-                            Button(
-                                onClick = onResumeClick,
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(0.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White),
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = "Play",
-                                    modifier = Modifier.size(26.dp)
-                                )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = CardElevated,
+                                    border = BorderStroke(0.75.dp, GlassStroke),
+                                    modifier = Modifier.size(40.dp).clickable { onOpenReader() }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.AutoStories,
+                                            contentDescription = "Reader Mode",
+                                            tint = AccentAmber,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = onResumeClick,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(0.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White),
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play",
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
                             }
                         }
                         LinearProgressIndicator(

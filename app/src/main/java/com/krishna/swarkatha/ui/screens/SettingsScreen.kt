@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.krishna.swarkatha.data.*
 import com.krishna.swarkatha.ui.components.formatBytes
-import com.krishna.swarkatha.ui.components.formatListeningTime
 import com.krishna.swarkatha.ui.components.formatSpeedLabel
 import com.krishna.swarkatha.ui.theme.*
 
@@ -141,8 +140,8 @@ fun SettingsHubScreen(
                 SettingsHubRow(
                     icon = Icons.Rounded.Shield,
                     iconTint = SuccessGreen,
-                    title = "Reliability, Backup & Stats",
-                    subtitle = "Today ${formatListeningTime(state.listeningStats.todaySeconds)} • ${state.preloadedChaptersCount} ch buffered • ${if (state.isBatteryUnrestricted) "Battery OK" else "Battery Restricted"}",
+                    title = "Memory, Cache & Backup",
+                    subtitle = "${if (state.preloadEnabled) "Preload On" else "Preload Off"} • ${state.preloadCacheCapMb} MB cap • ${if (state.isBatteryUnrestricted) "Battery OK" else "Battery Restricted"}",
                     onClick = onOpenSystem
                 )
                 if (!state.lastCrashLog.isNullOrBlank()) {
@@ -580,35 +579,61 @@ fun SettingsSystemScreen(
     onOpenBatterySettings: () -> Unit,
     onWakeLockEnabledChange: (Boolean) -> Unit,
     onPreloadEnabledChange: (Boolean) -> Unit,
-    onTriggerPreload10: () -> Unit,
+    onPreloadCacheCapChange: (Int) -> Unit,
+    onTriggerPreload2: () -> Unit,
     onClearCache: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onOpenGlossaryAlways: () -> Unit
 ) {
     SettingsPageScaffold(
-        title = "Reliability & Backup",
-        subtitle = "Stats, preload cache, backup & recovery",
+        title = "Memory, Cache & Backup",
+        subtitle = "Single-engine RAM saver, cache cap & backup",
         onBack = onBack
     ) {
-        // Listening Stats Card
-        Text("LISTENING STATS", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        // Memory & Cache Control Card
+        Text("MEMORY & CACHE CONTROL", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         Surface(shape = RoundedCornerShape(18.dp), color = CardSurface, border = BorderStroke(0.75.dp, GlassStroke), modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(formatListeningTime(state.listeningStats.todaySeconds), color = AccentAmber, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Today", color = TextMuted, fontSize = 11.5.sp)
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingSwitchRow(
+                    title = "Preload Engine (Single TTS • OFF by default)",
+                    subtitle = "Max 2 chapters ahead • ${state.preloadedChaptersCount}/2 ch • ${formatBytes(state.preloadCacheBytes)}",
+                    checked = state.preloadEnabled,
+                    onCheckedChange = onPreloadEnabledChange
+                )
+                HorizontalDivider(color = GlassStroke)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Cache Cap", color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(15, 30, 50).forEach { capMb ->
+                            FilterChip(
+                                selected = state.preloadCacheCapMb == capMb,
+                                onClick = { onPreloadCacheCapChange(capMb) },
+                                label = { Text("${capMb} MB", fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(formatListeningTime(state.listeningStats.totalSeconds), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Total", color = TextMuted, fontSize = 11.5.sp)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${state.listeningStats.dailyStreak}d", color = SuccessGreen, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Streak", color = TextMuted, fontSize = 11.5.sp)
+                Text(
+                    "Uses the single live TTS engine only when idle, keeping RAM usage minimal. Cache clears automatically when switching chapters or novels.",
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onTriggerPreload2,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
+                    ) { Text("Preload 2 Ch", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                    OutlinedButton(onClick = onClearCache, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                        Text("Clear Cache", color = TextPrimary, fontSize = 12.sp)
+                    }
                 }
             }
         }
@@ -621,7 +646,7 @@ fun SettingsSystemScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Battery Optimization", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (state.isBatteryUnrestricted) "Unrestricted (Safe for background preload)" else "Restricted (May pause preload)",
+                            if (state.isBatteryUnrestricted) "Unrestricted (Safe for background playback)" else "Restricted (May pause in background)",
                             fontSize = 11.5.sp,
                             color = if (state.isBatteryUnrestricted) SuccessGreen else AccentAmber
                         )
@@ -633,28 +658,10 @@ fun SettingsSystemScreen(
                 HorizontalDivider(color = GlassStroke)
                 SettingSwitchRow(
                     title = "Keep CPU Awake (WakeLock)",
-                    subtitle = "Prevents sleeping while synthesizing chapters ahead",
+                    subtitle = "Prevents sleeping during background playback",
                     checked = state.wakeLockEnabled,
                     onCheckedChange = onWakeLockEnabledChange
                 )
-                HorizontalDivider(color = GlassStroke)
-                SettingSwitchRow(
-                    title = "Auto Preload (10 chapters ahead)",
-                    subtitle = "Ready: ${state.preloadedChaptersCount} ch • ${state.preloadedAhead} lines • ${formatBytes(state.preloadCacheBytes)}",
-                    checked = state.preloadEnabled,
-                    onCheckedChange = onPreloadEnabledChange
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onTriggerPreload10,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
-                    ) { Text("Preload 10 Ch", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                    OutlinedButton(onClick = onClearCache, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                        Text("Clear Buffer", color = TextPrimary, fontSize = 12.sp)
-                    }
-                }
             }
         }
 
@@ -662,7 +669,7 @@ fun SettingsSystemScreen(
         Text("BACKUP & RESTORE", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         Surface(shape = RoundedCornerShape(18.dp), color = CardSurface, border = BorderStroke(0.75.dp, GlassStroke), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Saves progress, bookmarks, voice profiles, stats, glossary rules, and imported albums as a .zip file.", fontSize = 12.sp, color = TextSecondary)
+                Text("Saves progress, voice profiles, reader preferences, glossary rules, and imported albums as a .zip file.", fontSize = 12.sp, color = TextSecondary)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = onExportBackup,

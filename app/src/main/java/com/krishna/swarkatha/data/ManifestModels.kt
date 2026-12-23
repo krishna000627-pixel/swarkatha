@@ -36,19 +36,6 @@ data class VoicePreset(
     }
 }
 
-data class BookmarkItem(
-    val id: String,
-    val chapterId: String,
-    val chapterNumber: Int,
-    val chapterTitle: String,
-    val lineIndex: Int,
-    val text: String,
-    val roleCode: String,
-    val albumId: String = "",
-    val createdAt: Long = 0L,
-    val note: String = ""
-)
-
 data class GlossaryRule(
     val find: String,
     val replace: String
@@ -98,10 +85,31 @@ enum class ChapterSortOrder(val label: String) {
     UNFINISHED_FIRST("Unfinished")
 }
 
+enum class HomeSortOrder(val label: String) {
+    RECENT("Recent"),
+    TITLE("A → Z"),
+    CHAPTERS("Most Ep"),
+    PROGRESS("Progress")
+}
+
 enum class GlossarySortOrder(val label: String) {
     AZ("A → Z"),
     CATEGORY("Category"),
     RECENT("Added Order")
+}
+
+enum class ReaderTheme(
+    val label: String,
+    val bgHex: Long,
+    val textHex: Long,
+    val mutedHex: Long,
+    val surfaceHex: Long,
+    val highlightHex: Long
+) {
+    AMOLED("AMOLED", 0xFF000000, 0xFFEAEAF0, 0xFF8A8A9C, 0xFF121218, 0x26C4B5FD),
+    CHARCOAL("Charcoal", 0xFF18181D, 0xFFE5E5EC, 0xFF9898A8, 0xFF23232B, 0x28C4B5FD),
+    SEPIA("Sepia", 0xFFF4ECD8, 0xFF3E2F1E, 0xFF7B674F, 0xFFE8DCC2, 0x33D97706),
+    LIGHT("Light", 0xFFF9F9FB, 0xFF1C1C22, 0xFF6B6B7B, 0xFFEEEEF3, 0x228B5CF6)
 }
 
 data class AuditReport(
@@ -174,16 +182,10 @@ data class TtsVoiceInfo(
     val isHindi: Boolean
 )
 
-data class ListeningStats(
-    val todaySeconds: Long = 0L,
-    val totalSeconds: Long = 0L,
-    val dailyStreak: Int = 0,
-    val lastDateKey: String = ""
-)
-
 data class PlayerUiState(
     val albums: List<AlbumPack> = emptyList(),
     val albumProgressPct: Map<String, Float> = emptyMap(),
+    val homeSortOrder: HomeSortOrder = HomeSortOrder.RECENT,
     val selectedAlbumId: String? = null,
     val chapters: List<Chapter> = emptyList(),
     val currentChapterId: String? = null,
@@ -196,7 +198,8 @@ data class PlayerUiState(
     val preloadedChaptersCount: Int = 0,
     val preloadCacheBytes: Long = 0L,
     val isPreloadingActive: Boolean = false,
-    val preloadEnabled: Boolean = true,
+    val preloadEnabled: Boolean = false,
+    val preloadCacheCapMb: Int = 30,
     val wakeLockEnabled: Boolean = true,
     val isBatteryUnrestricted: Boolean = false,
     val sleepTimerRemainingMin: Int = 0,
@@ -214,7 +217,18 @@ data class PlayerUiState(
     val audioFocusEnabled: Boolean = true,
     val headsetPauseEnabled: Boolean = true,
     val scriptFontSizeSp: Float = 18f,
+    val readerTheme: ReaderTheme = ReaderTheme.AMOLED,
+    val readerFontSizeSp: Float = 18f,
+    val readerLineSpacing: Float = 1.55f,
+    val readerMarginDp: Int = 20,
+    val readerParagraphGapDp: Int = 14,
+    val readerUseSerif: Boolean = false,
+    val readerShowSpeakers: Boolean = true,
+    val readerKeepScreenOn: Boolean = true,
+    val readerExtraDim: Float = 0f,
     val chapterSortOrder: ChapterSortOrder = ChapterSortOrder.NUMBER_ASC,
+    val lastGlossaryTab: Int = 0,
+    val lastGlossarySort: GlossarySortOrder = GlossarySortOrder.CATEGORY,
     val searchQuery: String = "",
     val availableVoices: List<TtsVoiceInfo> = emptyList(),
     val castConfigs: Map<SpeakerRole, CastVoiceConfig> = mapOf(
@@ -232,8 +246,6 @@ data class PlayerUiState(
     val glossaryRules: List<GlossaryRule> = emptyList(),
     val glossaryEntries: List<GlossaryEntry> = emptyList(),
     val glossaryRuleHits: Map<String, Int> = emptyMap(),
-    val bookmarks: List<BookmarkItem> = emptyList(),
-    val listeningStats: ListeningStats = ListeningStats(),
     val auditReport: AuditReport? = null,
     val lastCrashLog: String? = null,
     val lastImportSummary: ImportSummary? = null,
@@ -249,11 +261,4 @@ data class PlayerUiState(
 
     val currentLine: DialogueLine?
         get() = currentChapter?.lines?.getOrNull(currentLineIndex)
-
-    val isCurrentLineBookmarked: Boolean
-        get() {
-            val ch = currentChapter ?: return false
-            val key = "${ch.id}__${currentLineIndex}"
-            return bookmarks.any { it.id == key }
-        }
 }

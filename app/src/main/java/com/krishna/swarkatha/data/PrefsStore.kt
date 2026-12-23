@@ -31,9 +31,14 @@ class PrefsStore(context: Context) {
         get() = prefs.getFloat("global_speed", 1.0f)
         set(value) = prefs.edit().putFloat("global_speed", value).apply()
 
+    // OFF by default to keep RAM and storage footprint minimal
     var preloadEnabled: Boolean
-        get() = prefs.getBoolean("preload_enabled", true)
+        get() = prefs.getBoolean("preload_enabled", false)
         set(value) = prefs.edit().putBoolean("preload_enabled", value).apply()
+
+    var preloadCacheCapMb: Int
+        get() = prefs.getInt("preload_cache_cap_mb", 30).coerceIn(10, 100)
+        set(value) = prefs.edit().putInt("preload_cache_cap_mb", value.coerceIn(10, 100)).apply()
 
     var wakeLockEnabled: Boolean
         get() = prefs.getBoolean("wakelock_enabled", true)
@@ -55,12 +60,70 @@ class PrefsStore(context: Context) {
         get() = prefs.getFloat("script_font_size_sp", 18f).coerceIn(13f, 26f)
         set(value) = prefs.edit().putFloat("script_font_size_sp", value.coerceIn(13f, 26f)).apply()
 
+    // Reader Mode preferences
+    var readerTheme: ReaderTheme
+        get() {
+            val raw = prefs.getString("reader_theme", ReaderTheme.AMOLED.name)
+            return ReaderTheme.entries.firstOrNull { it.name == raw } ?: ReaderTheme.AMOLED
+        }
+        set(value) = prefs.edit().putString("reader_theme", value.name).apply()
+
+    var readerFontSizeSp: Float
+        get() = prefs.getFloat("reader_font_size_sp", 18f).coerceIn(13f, 28f)
+        set(value) = prefs.edit().putFloat("reader_font_size_sp", value.coerceIn(13f, 28f)).apply()
+
+    var readerLineSpacing: Float
+        get() = prefs.getFloat("reader_line_spacing", 1.55f).coerceIn(1.2f, 2.0f)
+        set(value) = prefs.edit().putFloat("reader_line_spacing", value.coerceIn(1.2f, 2.0f)).apply()
+
+    var readerMarginDp: Int
+        get() = prefs.getInt("reader_margin_dp", 20).coerceIn(10, 40)
+        set(value) = prefs.edit().putInt("reader_margin_dp", value.coerceIn(10, 40)).apply()
+
+    var readerParagraphGapDp: Int
+        get() = prefs.getInt("reader_para_gap_dp", 14).coerceIn(6, 26)
+        set(value) = prefs.edit().putInt("reader_para_gap_dp", value.coerceIn(6, 26)).apply()
+
+    var readerUseSerif: Boolean
+        get() = prefs.getBoolean("reader_use_serif", false)
+        set(value) = prefs.edit().putBoolean("reader_use_serif", value).apply()
+
+    var readerShowSpeakers: Boolean
+        get() = prefs.getBoolean("reader_show_speakers", true)
+        set(value) = prefs.edit().putBoolean("reader_show_speakers", value).apply()
+
+    var readerKeepScreenOn: Boolean
+        get() = prefs.getBoolean("reader_keep_screen_on", true)
+        set(value) = prefs.edit().putBoolean("reader_keep_screen_on", value).apply()
+
+    var readerExtraDim: Float
+        get() = prefs.getFloat("reader_extra_dim", 0f).coerceIn(0f, 0.7f)
+        set(value) = prefs.edit().putFloat("reader_extra_dim", value.coerceIn(0f, 0.7f)).apply()
+
     var chapterSortOrder: ChapterSortOrder
         get() {
             val raw = prefs.getString("chapter_sort_order", ChapterSortOrder.NUMBER_ASC.name)
             return ChapterSortOrder.entries.firstOrNull { it.name == raw } ?: ChapterSortOrder.NUMBER_ASC
         }
         set(value) = prefs.edit().putString("chapter_sort_order", value.name).apply()
+
+    var homeSortOrder: HomeSortOrder
+        get() {
+            val raw = prefs.getString("home_sort_order", HomeSortOrder.RECENT.name)
+            return HomeSortOrder.entries.firstOrNull { it.name == raw } ?: HomeSortOrder.RECENT
+        }
+        set(value) = prefs.edit().putString("home_sort_order", value.name).apply()
+
+    var lastGlossaryTab: Int
+        get() = prefs.getInt("last_glossary_tab", 0).coerceIn(0, 2)
+        set(value) = prefs.edit().putInt("last_glossary_tab", value.coerceIn(0, 2)).apply()
+
+    var lastGlossarySort: GlossarySortOrder
+        get() {
+            val raw = prefs.getString("last_glossary_sort", GlossarySortOrder.CATEGORY.name)
+            return GlossarySortOrder.entries.firstOrNull { it.name == raw } ?: GlossarySortOrder.CATEGORY
+        }
+        set(value) = prefs.edit().putString("last_glossary_sort", value.name).apply()
 
     var repeatLineEnabled: Boolean
         get() = prefs.getBoolean("repeat_line_enabled", false)
@@ -125,34 +188,6 @@ class PrefsStore(context: Context) {
 
     fun setAlbumProgressPct(albumId: String, pct: Float) =
         prefs.edit().putFloat("album_pct_$albumId", pct.coerceIn(0f, 1f)).apply()
-
-    fun loadListeningStats(todayKey: String): ListeningStats {
-        val lastDate = prefs.getString("stats_last_date", "").orEmpty()
-        val total = prefs.getLong("stats_total_sec", 0L)
-        val today = if (lastDate == todayKey) prefs.getLong("stats_today_sec", 0L) else 0L
-        val streak = prefs.getInt("stats_streak", 0)
-        return ListeningStats(todaySeconds = today, totalSeconds = total, dailyStreak = streak, lastDateKey = lastDate)
-    }
-
-    fun addListeningSeconds(seconds: Long, todayKey: String, yesterdayKey: String): ListeningStats {
-        val lastDate = prefs.getString("stats_last_date", "").orEmpty()
-        val prevToday = if (lastDate == todayKey) prefs.getLong("stats_today_sec", 0L) else 0L
-        val prevStreak = prefs.getInt("stats_streak", 0)
-        val nextStreak = when (lastDate) {
-            todayKey -> prevStreak.coerceAtLeast(1)
-            yesterdayKey -> prevStreak + 1
-            else -> 1
-        }
-        val nextToday = prevToday + seconds
-        val nextTotal = prefs.getLong("stats_total_sec", 0L) + seconds
-        prefs.edit()
-            .putString("stats_last_date", todayKey)
-            .putLong("stats_today_sec", nextToday)
-            .putLong("stats_total_sec", nextTotal)
-            .putInt("stats_streak", nextStreak)
-            .apply()
-        return ListeningStats(todaySeconds = nextToday, totalSeconds = nextTotal, dailyStreak = nextStreak, lastDateKey = todayKey)
-    }
 
     fun getLastChapterForAlbum(albumId: String): String? =
         prefs.getString("last_chapter_album_$albumId", null)
@@ -222,56 +257,6 @@ class PrefsStore(context: Context) {
         prefs.edit().putString("glossary_json", arr.toString()).apply()
     }
 
-    fun loadBookmarks(): List<BookmarkItem> {
-        val raw = prefs.getString("bookmarks_json", null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            val list = mutableListOf<BookmarkItem>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val id = o.optString("id", "")
-                val chId = o.optString("chapterId", "")
-                if (id.isNotBlank() && chId.isNotBlank()) {
-                    list.add(
-                        BookmarkItem(
-                            id = id,
-                            chapterId = chId,
-                            chapterNumber = o.optInt("chapterNumber", 0),
-                            chapterTitle = o.optString("chapterTitle", ""),
-                            lineIndex = o.optInt("lineIndex", 0),
-                            text = o.optString("text", ""),
-                            roleCode = o.optString("roleCode", "N"),
-                            albumId = o.optString("albumId", chId.substringBefore("__", "")),
-                            createdAt = o.optLong("createdAt", 0L),
-                            note = o.optString("note", "")
-                        )
-                    )
-                }
-            }
-            list
-        }.getOrDefault(emptyList())
-    }
-
-    fun saveBookmarks(items: List<BookmarkItem>) {
-        val arr = JSONArray()
-        items.forEach {
-            arr.put(
-                JSONObject()
-                    .put("id", it.id)
-                    .put("chapterId", it.chapterId)
-                    .put("chapterNumber", it.chapterNumber)
-                    .put("chapterTitle", it.chapterTitle)
-                    .put("lineIndex", it.lineIndex)
-                    .put("text", it.text)
-                    .put("roleCode", it.roleCode)
-                    .put("albumId", it.albumId)
-                    .put("createdAt", it.createdAt)
-                    .put("note", it.note)
-            )
-        }
-        prefs.edit().putString("bookmarks_json", arr.toString()).apply()
-    }
-
     fun exportAllAsJson(): String {
         val obj = JSONObject()
         prefs.all.forEach { (k, v) ->
@@ -288,16 +273,11 @@ class PrefsStore(context: Context) {
         val keys = obj.keys()
         while (keys.hasNext()) {
             val k = keys.next()
+            if (k == "bookmarks_json" || k.startsWith("stats_")) continue
             when (val v = obj.opt(k)) {
                 is Boolean -> editor.putBoolean(k, v)
-                is Int -> {
-                    if (k == "stats_total_sec" || k == "stats_today_sec") editor.putLong(k, v.toLong())
-                    else editor.putInt(k, v)
-                }
-                is Long -> {
-                    if (k == "stats_total_sec" || k == "stats_today_sec" || k == "bookmarks_created_at") editor.putLong(k, v)
-                    else editor.putInt(k, v.toInt())
-                }
+                is Int -> editor.putInt(k, v)
+                is Long -> editor.putInt(k, v.toInt())
                 is Double -> editor.putFloat(k, v.toFloat())
                 is String -> editor.putString(k, v)
             }

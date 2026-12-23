@@ -24,12 +24,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private object CoverBitmapCache {
-    // Store at most ~16 decoded downsampled cover bitmaps (~10-15 MB worst case)
-    private val cache = LruCache<String, ImageBitmap>(16)
+object CoverBitmapCache {
+    // Store at most 10 downsampled cover bitmaps (~6-8 MB worst case)
+    private val cache = LruCache<String, ImageBitmap>(10)
 
     fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
     fun put(key: String, bmp: ImageBitmap) = synchronized(cache) { cache.put(key, bmp) }
+    fun trimMemory() = synchronized(cache) { cache.evictAll() }
 
     fun decodeSampled(path: String, maxDimPx: Int): ImageBitmap? {
         val file = File(path)

@@ -97,15 +97,3 @@ fun formatBytes(bytes: Long): String {
 fun formatSpeedLabel(speed: Float): String {
     return "${String.format("%.2f", speed).trimEnd('0').trimEnd('.')}x"
 }
-
-fun formatListeningTime(totalSeconds: Long): String {
-    if (totalSeconds <= 0L) return "0m"
-    val hrs = totalSeconds / 3600L
-    val mins = (totalSeconds % 3600L) / 60L
-    val secs = totalSeconds % 60L
-    return when {
-        hrs > 0L -> "${hrs}h ${mins}m"
-        mins > 0L -> "${mins}m"
-        else -> "${secs}s"
-    }
-}

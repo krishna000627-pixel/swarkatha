@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.krishna.swarkatha.data.PlayerUiState
 import com.krishna.swarkatha.ui.components.AlbumCoverImage
-import com.krishna.swarkatha.ui.components.formatListeningTime
 import com.krishna.swarkatha.ui.theme.*
 import kotlin.math.roundToInt
 
@@ -284,24 +283,6 @@ fun NovelDetailsScreen(
                 }
             }
 
-            // Listening Stats Snapshot
-            Text("LISTENING STATS", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = CardSurface,
-                border = BorderStroke(0.75.dp, GlassStroke),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    StatMiniBlock("Today", formatListeningTime(state.listeningStats.todaySeconds), AccentAmber)
-                    StatMiniBlock("Total", formatListeningTime(state.listeningStats.totalSeconds), TextPrimary)
-                    StatMiniBlock("Streak", "${state.listeningStats.dailyStreak}d", SuccessGreen)
-                }
-            }
-
             // Pack Actions
             Text("PACK MANAGEMENT", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
             Surface(
@@ -467,13 +448,5 @@ fun NovelDetailsScreen(
                 TextButton(onClick = { showConfirmDelete = false }) { Text("Cancel", color = TextSecondary) }
             }
         )
-    }
-}
-
-@Composable
-private fun StatMiniBlock(label: String, value: String, valueColor: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(value, color = valueColor, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-        Text(label, color = TextMuted, fontSize = 11.5.sp)
     }
 }

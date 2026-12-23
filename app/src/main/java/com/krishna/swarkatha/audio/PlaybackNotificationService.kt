@@ -20,18 +20,23 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import com.krishna.swarkatha.MainActivity
+import com.krishna.swarkatha.R
 import java.io.File
 
 class PlaybackNotificationService : Service() {
 
     private var mediaSession: MediaSessionCompat? = null
-    private var cachedCoverPath: String? = null
-    private var cachedCoverBitmap: Bitmap? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var isCurrentlyPlaying: Boolean = false
+    private var cachedCoverPath: String? = null
+    private var cachedCoverBitmap: Bitmap? = null
+    private var lastMetaCoverPath: String? = null
+    private var lastMetaTitle: String? = null
+    private var lastMetaArtist: String? = null
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         ensureChannel()
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SwarKatha::ServicePlaybackLock").apply {
@@ -39,11 +44,11 @@ class PlaybackNotificationService : Service() {
         }
         mediaSession = MediaSessionCompat(this, "SwarKathaMediaSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() = broadcastAction(ACTION_TOGGLE_PLAY)
-                override fun onPause() = broadcastAction(ACTION_TOGGLE_PLAY)
-                override fun onSkipToPrevious() = broadcastAction(ACTION_PREV)
-                override fun onSkipToNext() = broadcastAction(ACTION_NEXT)
-                override fun onStop() = broadcastAction(ACTION_STOP)
+                override fun onPlay() = dispatchAction(ACTION_PLAY)
+                override fun onPause() = dispatchAction(ACTION_PAUSE)
+                override fun onSkipToPrevious() = dispatchAction(ACTION_PREV)
+                override fun onSkipToNext() = dispatchAction(ACTION_NEXT)
+                override fun onStop() = dispatchAction(ACTION_PAUSE)
             })
             isActive = true
         }
@@ -53,8 +58,7 @@ class PlaybackNotificationService : Service() {
         runCatching {
             val wl = wakeLock ?: return
             if (playing) {
-                // Refresh a 2-hour partial wake lock while audio is actively playing
-                wl.acquire(2 * 60 * 60 * 1000L)
+                if (!wl.isHeld) wl.acquire(2 * 60 * 60 * 1000L)
             } else if (wl.isHeld) {
                 wl.release()
             }
@@ -71,15 +75,23 @@ class PlaybackNotificationService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PREV -> {
-                broadcastAction(ACTION_PREV)
+                dispatchAction(ACTION_PREV)
                 return START_STICKY
             }
             ACTION_TOGGLE_PLAY -> {
-                broadcastAction(ACTION_TOGGLE_PLAY)
+                dispatchAction(ACTION_TOGGLE_PLAY)
+                return START_STICKY
+            }
+            ACTION_PLAY -> {
+                dispatchAction(ACTION_PLAY)
+                return START_STICKY
+            }
+            ACTION_PAUSE -> {
+                dispatchAction(ACTION_PAUSE)
                 return START_STICKY
             }
             ACTION_NEXT -> {
-                broadcastAction(ACTION_NEXT)
+                dispatchAction(ACTION_NEXT)
                 return START_STICKY
             }
             else -> {
@@ -88,27 +100,48 @@ class PlaybackNotificationService : Service() {
                 val artist = intent?.getStringExtra(EXTRA_ARTIST) ?: "SwarKatha"
                 val coverPath = intent?.getStringExtra(EXTRA_COVER_PATH)
                 val isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, false) ?: false
-                isCurrentlyPlaying = isPlaying
-                updateWakeLock(isPlaying)
-                val notification = buildNotification(title, subtitle, artist, coverPath, isPlaying)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
-                }
+                val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
+                val maxProgress = intent?.getIntExtra(EXTRA_MAX_PROGRESS, 0) ?: 0
+                promoteAndNotify(title, subtitle, artist, coverPath, isPlaying, progress, maxProgress, isStartForeground = true)
             }
         }
         return START_STICKY
     }
 
+    private fun promoteAndNotify(
+        title: String,
+        subtitle: String,
+        artist: String,
+        coverPath: String?,
+        isPlaying: Boolean,
+        progress: Int,
+        maxProgress: Int,
+        isStartForeground: Boolean
+    ) {
+        isCurrentlyPlaying = isPlaying
+        updateWakeLock(isPlaying)
+        val notification = buildNotification(title, subtitle, artist, coverPath, isPlaying, progress, maxProgress)
+        if (isStartForeground) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            isForegroundActive = true
+        } else {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, notification)
+        }
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep service & playback alive when user swipes away or leaves the app while playing
         if (!isCurrentlyPlaying) {
             updateWakeLock(false)
+            isForegroundActive = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -116,7 +149,11 @@ class PlaybackNotificationService : Service() {
     }
 
     private fun loadCoverBitmap(path: String?): Bitmap? {
-        if (path.isNullOrBlank()) return null
+        if (path.isNullOrBlank()) {
+            cachedCoverPath = null
+            cachedCoverBitmap = null
+            return null
+        }
         if (path == cachedCoverPath && cachedCoverBitmap != null) return cachedCoverBitmap
         val file = File(path)
         if (!file.exists()) return null
@@ -124,10 +161,13 @@ class PlaybackNotificationService : Service() {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, bounds)
             var sample = 1
-            while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
+            while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) {
                 sample *= 2
             }
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
             val bmp = BitmapFactory.decodeFile(path, opts)
             cachedCoverPath = path
             cachedCoverBitmap = bmp
@@ -140,22 +180,27 @@ class PlaybackNotificationService : Service() {
         subtitle: String,
         artist: String,
         coverPath: String?,
-        isPlaying: Boolean
+        isPlaying: Boolean,
+        progress: Int,
+        maxProgress: Int
     ): Notification {
         val art = loadCoverBitmap(coverPath)
         val session = mediaSession
         if (session != null) {
-            val metaBuilder = MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, subtitle)
-            if (art != null) {
-                metaBuilder
-                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
-                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, art)
-                    .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, art)
+            // Only rebuild heavy MediaMetadata (including bitmap) when title/artist/cover changes!
+            if (title != lastMetaTitle || artist != lastMetaArtist || coverPath != lastMetaCoverPath) {
+                val metaBuilder = MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, subtitle)
+                if (art != null) {
+                    metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+                }
+                session.setMetadata(metaBuilder.build())
+                lastMetaTitle = title
+                lastMetaArtist = artist
+                lastMetaCoverPath = coverPath
             }
-            session.setMetadata(metaBuilder.build())
             val pbState = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
             session.setPlaybackState(
                 PlaybackStateCompat.Builder()
@@ -167,7 +212,7 @@ class PlaybackNotificationService : Service() {
                             PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
                             PlaybackStateCompat.ACTION_STOP
                     )
-                    .setState(pbState, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+                    .setState(pbState, progress.toLong(), if (isPlaying) 1.0f else 0f)
                     .build()
             )
         }
@@ -189,13 +234,14 @@ class PlaybackNotificationService : Service() {
         val playPauseLabel = if (isPlaying) "Pause" else "Play"
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_notif_swarkatha)
             .setContentTitle(title)
             .setContentText(subtitle)
             .setSubText(artist)
             .setContentIntent(openAppIntent)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(isPlaying)
+            .setOngoing(true)
+            .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_media_previous, "Prev", prevIntent)
             .addAction(playPauseIcon, playPauseLabel, toggleIntent)
@@ -205,6 +251,9 @@ class PlaybackNotificationService : Service() {
                     .setMediaSession(session?.sessionToken)
                     .setShowActionsInCompactView(0, 1, 2)
             )
+        if (maxProgress > 0) {
+            builder.setProgress(maxProgress, progress.coerceIn(0, maxProgress), false)
+        }
         if (art != null) builder.setLargeIcon(art)
         return builder.build()
     }
@@ -219,8 +268,13 @@ class PlaybackNotificationService : Service() {
         )
     }
 
-    private fun broadcastAction(action: String) {
-        sendBroadcast(Intent(action).setPackage(packageName))
+    private fun dispatchAction(action: String) {
+        val direct = onActionListener
+        if (direct != null) {
+            direct(action)
+        } else {
+            sendBroadcast(Intent(action).setPackage(packageName))
+        }
     }
 
     private fun ensureChannel() {
@@ -230,7 +284,7 @@ class PlaybackNotificationService : Service() {
                 "Audiobook Playback",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Lock-screen controls for SwarKatha"
+                description = "Lock-screen and background controls for SwarKatha"
                 setShowBadge(false)
             }
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -241,6 +295,8 @@ class PlaybackNotificationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        instance = null
+        isForegroundActive = false
         super.onDestroy()
         updateWakeLock(false)
         wakeLock = null
@@ -248,6 +304,7 @@ class PlaybackNotificationService : Service() {
         mediaSession?.release()
         mediaSession = null
         cachedCoverBitmap = null
+        cachedCoverPath = null
     }
 
     companion object {
@@ -255,6 +312,8 @@ class PlaybackNotificationService : Service() {
         const val NOTIFICATION_ID = 24201
 
         const val ACTION_TOGGLE_PLAY = "com.krishna.swarkatha.ACTION_TOGGLE_PLAY"
+        const val ACTION_PLAY = "com.krishna.swarkatha.ACTION_PLAY"
+        const val ACTION_PAUSE = "com.krishna.swarkatha.ACTION_PAUSE"
         const val ACTION_PREV = "com.krishna.swarkatha.ACTION_PREV"
         const val ACTION_NEXT = "com.krishna.swarkatha.ACTION_NEXT"
         const val ACTION_STOP = "com.krishna.swarkatha.ACTION_STOP"
@@ -265,6 +324,12 @@ class PlaybackNotificationService : Service() {
         const val EXTRA_ARTIST = "extra_artist"
         const val EXTRA_COVER_PATH = "extra_cover_path"
         const val EXTRA_IS_PLAYING = "extra_is_playing"
+        const val EXTRA_PROGRESS = "extra_progress"
+        const val EXTRA_MAX_PROGRESS = "extra_max_progress"
+
+        @Volatile private var instance: PlaybackNotificationService? = null
+        @Volatile private var isForegroundActive: Boolean = false
+        @Volatile var onActionListener: ((String) -> Unit)? = null
 
         fun update(
             context: Context,
@@ -272,21 +337,42 @@ class PlaybackNotificationService : Service() {
             subtitle: String,
             isPlaying: Boolean,
             artist: String = "SwarKatha",
-            coverPath: String? = null
+            coverPath: String? = null,
+            progress: Int = 0,
+            maxProgress: Int = 0
         ) {
+            val svc = instance
+            if (svc != null && isForegroundActive) {
+                // Fast in-process notification update — NEVER triggers ForegroundServiceStartNotAllowedException!
+                runCatching {
+                    svc.promoteAndNotify(title, subtitle, artist, coverPath, isPlaying, progress, maxProgress, isStartForeground = false)
+                }
+                return
+            }
             val intent = Intent(context, PlaybackNotificationService::class.java).apply {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_SUBTITLE, subtitle)
                 putExtra(EXTRA_ARTIST, artist)
                 putExtra(EXTRA_COVER_PATH, coverPath)
                 putExtra(EXTRA_IS_PLAYING, isPlaying)
+                putExtra(EXTRA_PROGRESS, progress)
+                putExtra(EXTRA_MAX_PROGRESS, maxProgress)
             }
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
             }
         }
 
+        fun trimMemory() {
+            instance?.let { svc ->
+                svc.cachedCoverBitmap = null
+                svc.cachedCoverPath = null
+                svc.lastMetaCoverPath = null
+            }
+        }
+
         fun stop(context: Context) {
+            isForegroundActive = false
             val intent = Intent(context, PlaybackNotificationService::class.java).apply {
                 action = ACTION_STOP_SERVICE
             }

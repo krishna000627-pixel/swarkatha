@@ -14,27 +14,29 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 
+/**
+ * Single-engine Hindi TTS controller.
+ * Uses strictly ONE TextToSpeech instance (saves ~150-400 MB RAM vs dual engines).
+ * Live playback always takes priority; optional background preloading reuses this
+ * same single engine only when idle (e.g. paused or while MediaPlayer plays a cached WAV).
+ */
 class MultiVoiceTtsEngine(
     context: Context,
     private val onReady: (List<TtsVoiceInfo>, String) -> Unit,
-    private val onPreloadEngineReady: () -> Unit,
     private val onUtteranceDone: (utteranceId: String) -> Unit,
     private val onSynthDone: (utteranceId: String, file: File?) -> Unit,
     private val onError: (String) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var liveTts: TextToSpeech? = null
-    private var preloadTts: TextToSpeech? = null
+    private var tts: TextToSpeech? = null
     private var voiceMap: Map<String, Voice> = emptyMap()
-    private var isLiveReady = false
-    private var isPreloadReady = false
+    @Volatile private var isReady = false
+    @Volatile private var isSpeakingLive = false
     private val pendingSynthFiles = mutableMapOf<String, File>()
-    private var lastLiveVoice: String? = null
-    private var lastLiveRate: Float = -1f
-    private var lastLivePitch: Float = -1f
-    private var lastPreloadVoice: String? = null
-    private var lastPreloadRate: Float = -1f
-    private var lastPreloadPitch: Float = -1f
+    private var lastVoiceKey: String? = null
+    private var lastRate: Float = -1f
+    private var lastPitch: Float = -1f
+
     private val speechAttrs = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -42,14 +44,13 @@ class MultiVoiceTtsEngine(
 
     init {
         val appCtx = context.applicationContext
-
-        liveTts = TextToSpeech(appCtx) { status ->
+        tts = TextToSpeech(appCtx) { status ->
             mainHandler.post {
                 if (status != TextToSpeech.SUCCESS) {
                     onReady(emptyList(), "TTS engine failed to initialize")
                     return@post
                 }
-                val engine = liveTts ?: return@post
+                val engine = tts ?: return@post
                 engine.setAudioAttributes(speechAttrs)
                 val hindiLocale = Locale("hi", "IN")
                 val langResult = engine.setLanguage(hindiLocale)
@@ -80,94 +81,80 @@ class MultiVoiceTtsEngine(
 
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
+
                     override fun onDone(utteranceId: String?) {
-                        if (utteranceId != null) {
-                            mainHandler.post { onUtteranceDone(utteranceId) }
+                        if (utteranceId == null) return
+                        mainHandler.post {
+                            if (utteranceId.startsWith("pre_")) {
+                                val f = pendingSynthFiles.remove(utteranceId)
+                                onSynthDone(utteranceId, f)
+                            } else {
+                                isSpeakingLive = false
+                                onUtteranceDone(utteranceId)
+                            }
                         }
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        mainHandler.post { onError("Speech error on line") }
+                        mainHandler.post {
+                            if (utteranceId != null && utteranceId.startsWith("pre_")) {
+                                pendingSynthFiles.remove(utteranceId)
+                                onSynthDone(utteranceId, null)
+                            } else {
+                                isSpeakingLive = false
+                                onError("Speech error on line")
+                            }
+                        }
                     }
 
                     override fun onError(utteranceId: String?, errorCode: Int) {
-                        mainHandler.post { onError("Speech error ($errorCode)") }
+                        mainHandler.post {
+                            if (utteranceId != null && utteranceId.startsWith("pre_")) {
+                                pendingSynthFiles.remove(utteranceId)
+                                onSynthDone(utteranceId, null)
+                            } else {
+                                isSpeakingLive = false
+                                onError("Speech error ($errorCode)")
+                            }
+                        }
                     }
                 })
 
-                isLiveReady = true
+                isReady = true
                 val hindiCount = uiVoices.count { it.isHindi }
                 val statusMsg = when {
                     langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED ->
                         "Hindi voice data missing — install in Android TTS settings"
-                    hindiCount > 0 -> "$hindiCount Hindi voices ready"
+                    hindiCount > 0 -> "$hindiCount Hindi voices ready (1 engine)"
                     else -> "Ready (fallback voice)"
                 }
                 onReady(uiVoices, statusMsg)
             }
         }
-
-        // Dedicated background TTS instance purely for WAV preloading (never blocks live speech!)
-        preloadTts = TextToSpeech(appCtx) { status ->
-            mainHandler.post {
-                if (status != TextToSpeech.SUCCESS) return@post
-                val engine = preloadTts ?: return@post
-                engine.setAudioAttributes(speechAttrs)
-                engine.setLanguage(Locale("hi", "IN"))
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) {
-                        if (utteranceId == null) return
-                        mainHandler.post {
-                            val f = pendingSynthFiles.remove(utteranceId)
-                            onSynthDone(utteranceId, f)
-                        }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        mainHandler.post {
-                            if (utteranceId != null) pendingSynthFiles.remove(utteranceId)
-                            onSynthDone(utteranceId ?: "", null)
-                        }
-                    }
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        mainHandler.post {
-                            if (utteranceId != null) pendingSynthFiles.remove(utteranceId)
-                            onSynthDone(utteranceId ?: "", null)
-                        }
-                    }
-                })
-                isPreloadReady = true
-                onPreloadEngineReady()
-            }
-        }
     }
 
+    fun isEngineReady(): Boolean = isReady
+
+    fun isBusyWithLiveSpeech(): Boolean = isSpeakingLive
+
     private fun applyVoiceConfig(engine: TextToSpeech, config: CastVoiceConfig, globalSpeed: Float) {
-        val isLive = engine === liveTts
         val targetVoiceKey = config.voiceName.ifBlank { "__default__" }
         val finalRate = (config.rate * globalSpeed).coerceIn(0.5f, 2.2f)
         val finalPitch = config.pitch.coerceIn(0.5f, 1.8f)
 
-        val prevVoice = if (isLive) lastLiveVoice else lastPreloadVoice
-        val prevRate = if (isLive) lastLiveRate else lastPreloadRate
-        val prevPitch = if (isLive) lastLivePitch else lastPreloadPitch
-
-        if (prevVoice != targetVoiceKey) {
+        if (lastVoiceKey != targetVoiceKey) {
             val selectedVoice = voiceMap[config.voiceName]
             if (selectedVoice != null) engine.voice = selectedVoice else engine.language = Locale("hi", "IN")
-            if (isLive) lastLiveVoice = targetVoiceKey else lastPreloadVoice = targetVoiceKey
+            lastVoiceKey = targetVoiceKey
         }
-        if (prevRate != finalRate) {
+        if (lastRate != finalRate) {
             engine.setSpeechRate(finalRate)
-            if (isLive) lastLiveRate = finalRate else lastPreloadRate = finalRate
+            lastRate = finalRate
         }
-        if (prevPitch != finalPitch) {
+        if (lastPitch != finalPitch) {
             engine.setPitch(finalPitch)
-            if (isLive) lastLivePitch = finalPitch else lastPreloadPitch = finalPitch
+            lastPitch = finalPitch
         }
     }
 
@@ -194,16 +181,26 @@ class MultiVoiceTtsEngine(
         queueFlush: Boolean = true,
         utteranceId: String = "line_${UUID.randomUUID()}"
     ): String {
-        val engine = liveTts ?: return utteranceId
-        if (!isLiveReady) return utteranceId
+        val engine = tts ?: return utteranceId
+        if (!isReady) return utteranceId
+        if (queueFlush) pendingSynthFiles.clear()
         applyVoiceConfig(engine, config, globalSpeed)
         val mode = if (queueFlush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         val clean = polishForSpeech(text)
-        if (clean.isEmpty()) { mainHandler.post { onUtteranceDone(utteranceId) }; return utteranceId }
+        if (clean.isEmpty()) {
+            isSpeakingLive = false
+            mainHandler.post { onUtteranceDone(utteranceId) }
+            return utteranceId
+        }
+        isSpeakingLive = true
         engine.speak(clean, mode, null, utteranceId)
         return utteranceId
     }
 
+    /**
+     * Synthesize one upcoming line using the SAME single TTS engine.
+     * Caller ensures engine is idle (not currently speaking live).
+     */
     fun synthesizeToFile(
         text: String,
         config: CastVoiceConfig,
@@ -211,8 +208,8 @@ class MultiVoiceTtsEngine(
         outputFile: File,
         utteranceId: String
     ): Boolean {
-        val engine = preloadTts ?: return false
-        if (!isPreloadReady) return false
+        val engine = tts ?: return false
+        if (!isReady || isSpeakingLive) return false
         return runCatching {
             applyVoiceConfig(engine, config, globalSpeed)
             pendingSynthFiles[utteranceId] = outputFile
@@ -232,32 +229,34 @@ class MultiVoiceTtsEngine(
     }
 
     fun stopLive() {
-        runCatching { liveTts?.stop() }
+        isSpeakingLive = false
+        pendingSynthFiles.clear()
+        runCatching { tts?.stop() }
     }
 
     fun stopPreload() {
-        pendingSynthFiles.clear()
-        runCatching { preloadTts?.stop() }
+        if (pendingSynthFiles.isNotEmpty() && !isSpeakingLive) {
+            pendingSynthFiles.clear()
+            runCatching { tts?.stop() }
+        } else {
+            pendingSynthFiles.clear()
+        }
     }
 
     fun stop() {
-        stopLive()
-        stopPreload()
+        isSpeakingLive = false
+        pendingSynthFiles.clear()
+        runCatching { tts?.stop() }
     }
 
     fun release() {
+        isSpeakingLive = false
         pendingSynthFiles.clear()
         runCatching {
-            liveTts?.stop()
-            liveTts?.shutdown()
+            tts?.stop()
+            tts?.shutdown()
         }
-        runCatching {
-            preloadTts?.stop()
-            preloadTts?.shutdown()
-        }
-        liveTts = null
-        preloadTts = null
-        isLiveReady = false
-        isPreloadReady = false
+        tts = null
+        isReady = false
     }
 }

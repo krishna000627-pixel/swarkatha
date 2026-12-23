@@ -17,7 +17,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,13 +33,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.krishna.swarkatha.data.SpeakerRole
 import com.krishna.swarkatha.ui.components.AlbumCoverImage
+import com.krishna.swarkatha.ui.components.CoverBitmapCache
 import com.krishna.swarkatha.ui.components.PlayingBars
 import com.krishna.swarkatha.ui.screens.*
 import com.krishna.swarkatha.ui.theme.*
@@ -46,8 +52,8 @@ sealed interface AppRoute {
     data object Home : AppRoute
     data object Novel : AppRoute
     data object Player : AppRoute
+    data object Reader : AppRoute
     data class Glossary(val initialTab: Int = 0) : AppRoute
-    data object Bookmarks : AppRoute
     data object NovelDetails : AppRoute
     data object Settings : AppRoute
     data object SettingsVoices : AppRoute
@@ -75,14 +81,22 @@ class MainActivity : ComponentActivity() {
         vm.refreshBatteryStatus()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        CoverBitmapCache.trimMemory()
+        vm.trimMemory()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             DivyaAmarTheme {
                 val context = LocalContext.current
+                val haptics = LocalHapticFeedback.current
                 val state by vm.state.collectAsState()
                 val snackbarHostState = remember { SnackbarHostState() }
+                val novelListState = rememberLazyListState()
 
                 val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Home) }
                 val currentRoute = backStack.lastOrNull() ?: AppRoute.Home
@@ -192,6 +206,7 @@ class MainActivity : ComponentActivity() {
                                 state = state,
                                 onImportNewPack = { importNewPackLauncher.launch(arrayOf("*/*")) },
                                 onOpenSettings = { navigate(AppRoute.Settings) },
+                                onSetHomeSort = { vm.setHomeSortOrder(it) },
                                 onOpenNovel = { album ->
                                     if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
                                     navigate(AppRoute.Novel)
@@ -212,6 +227,7 @@ class MainActivity : ComponentActivity() {
 
                             AppRoute.Novel -> NovelScreen(
                                 state = state,
+                                listState = novelListState,
                                 onBack = { pop() },
                                 onSearchChange = { vm.updateSearch(it) },
                                 onSelectChapter = { ch ->
@@ -221,8 +237,10 @@ class MainActivity : ComponentActivity() {
                                 onMarkChapterCompleted = { vm.markChapterCompleted(it.id) },
                                 onResetChapterProgress = { vm.resetChapterProgress(it.id) },
                                 onSetSortOrder = { vm.setChapterSortOrder(it) },
-                                onOpenGlossary = { navigate(AppRoute.Glossary(0)) },
-                                onOpenBookmarks = { navigate(AppRoute.Bookmarks) },
+                                onOpenReader = {
+                                    if (state.currentChapter != null) navigate(AppRoute.Reader)
+                                },
+                                onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
                                 onOpenDetails = { navigate(AppRoute.NovelDetails) },
                                 onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
                                 onResumeClick = {
@@ -235,27 +253,49 @@ class MainActivity : ComponentActivity() {
                                 onTogglePlay = { vm.togglePlayPause() },
                                 onPrevLine = { vm.prevLine() },
                                 onNextLine = { vm.nextLine() },
+                                onSkipLines = { vm.skipLines(it) },
                                 onPrevChapter = { vm.prevChapter() },
                                 onNextChapter = { vm.nextChapter() },
                                 onSelectChapter = { vm.selectChapter(it.id, startPlaying = true) },
                                 onSeekLine = { vm.seekToLine(it) },
-                                onToggleBookmark = { vm.toggleBookmark(it) },
-                                onOpenBookmarks = { navigate(AppRoute.Bookmarks) },
-                                onOpenGlossary = { navigate(AppRoute.Glossary(0)) },
+                                onOpenReader = { navigate(AppRoute.Reader) },
+                                onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
                                 onOpenSettings = { navigate(AppRoute.Settings) },
                                 onCycleSpeed = { vm.cycleGlobalSpeed() },
                                 onResetSpeed = { vm.resetSpeedToOne() },
                                 onToggleRepeatLine = { vm.toggleRepeatLine() },
                                 onCycleSleepTimer = { vm.cycleSleepTimer() },
                                 onAdjustScriptFont = { vm.adjustScriptFontSize(it) },
-                                onPreloadNow = { vm.triggerPreload10Chapters() },
+                                onPreloadNow = { vm.triggerPreload2Chapters() },
                                 onBackToLibrary = { pop() },
                                 onToast = { vm.showToast(it) }
+                            )
+
+                            AppRoute.Reader -> ReaderScreen(
+                                state = state,
+                                onBack = { pop() },
+                                onTogglePlay = { vm.togglePlayPause() },
+                                onSeekLine = { idx, play -> vm.seekToLine(idx, autoPlay = play) },
+                                onPrevChapter = { vm.prevChapter() },
+                                onNextChapter = { vm.nextChapter() },
+                                onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
+                                onThemeChange = { vm.setReaderTheme(it) },
+                                onFontSizeChange = { vm.setReaderFontSizeSp(it) },
+                                onLineSpacingChange = { vm.setReaderLineSpacing(it) },
+                                onMarginChange = { vm.setReaderMarginDp(it) },
+                                onParagraphGapChange = { vm.setReaderParagraphGapDp(it) },
+                                onUseSerifChange = { vm.setReaderUseSerif(it) },
+                                onShowSpeakersChange = { vm.setReaderShowSpeakers(it) },
+                                onKeepScreenOnChange = { vm.setReaderKeepScreenOn(it) },
+                                onExtraDimChange = { vm.setReaderExtraDim(it) }
                             )
 
                             is AppRoute.Glossary -> GlossaryScreen(
                                 state = state,
                                 initialTab = route.initialTab,
+                                initialSort = state.lastGlossarySort,
+                                onTabChanged = { vm.setLastGlossaryTab(it) },
+                                onSortChanged = { vm.setLastGlossarySort(it) },
                                 onBack = { pop() },
                                 onScanAlbum = { vm.scanActiveAlbum() },
                                 onFixAlbum = { vm.fixActiveAlbum() },
@@ -282,18 +322,6 @@ class MainActivity : ComponentActivity() {
                                 onCopyToast = { vm.showToast(it) }
                             )
 
-                            AppRoute.Bookmarks -> BookmarksScreen(
-                                state = state,
-                                onBack = { pop() },
-                                onJumpToBookmark = { bm ->
-                                    vm.jumpToBookmark(bm)
-                                    navigate(AppRoute.Player)
-                                },
-                                onRemoveBookmark = { vm.removeBookmark(it) },
-                                onUpdateNote = { id, note -> vm.updateBookmarkNote(id, note) },
-                                onClearNovelBookmarks = { vm.clearBookmarksForAlbum(it) }
-                            )
-
                             AppRoute.NovelDetails -> NovelDetailsScreen(
                                 state = state,
                                 onBack = { pop() },
@@ -305,7 +333,7 @@ class MainActivity : ComponentActivity() {
                                 onResetAllProgress = { vm.resetAllChapterProgress() },
                                 onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
                                 onAddFilesToAlbum = { addFilesToAlbumLauncher.launch(arrayOf("*/*")) },
-                                onOpenGlossary = { navigate(AppRoute.Glossary(0)) },
+                                onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
                                 onOpenVoices = { navigate(AppRoute.SettingsVoices) },
                                 onDeleteAlbum = {
                                     state.selectedAlbumId?.let { vm.deleteAlbum(it) }
@@ -371,11 +399,12 @@ class MainActivity : ComponentActivity() {
                                 onOpenBatterySettings = { vm.openBatteryOptimizationSettings(context) },
                                 onWakeLockEnabledChange = { vm.setWakeLockEnabled(it) },
                                 onPreloadEnabledChange = { vm.setPreloadEnabled(it) },
-                                onTriggerPreload10 = { vm.triggerPreload10Chapters() },
+                                onPreloadCacheCapChange = { vm.setPreloadCacheCapMb(it) },
+                                onTriggerPreload2 = { vm.triggerPreload2Chapters() },
                                 onClearCache = { vm.clearPreloadBufferManually() },
                                 onExportBackup = { exportBackupLauncher.launch("SwarKatha_Backup.zip") },
                                 onRestoreBackup = { restoreBackupLauncher.launch(arrayOf("application/zip", "*/*")) },
-                                onOpenGlossaryAlways = { navigate(AppRoute.Glossary(0)) }
+                                onOpenGlossaryAlways = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) }
                             )
 
                             AppRoute.SettingsCrashLog -> SettingsCrashLogScreen(
@@ -387,7 +416,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Floating frosted-glass Mini-Player (Home & Novel pages only)
+                    // Floating frosted-glass Mini-Player (Home & Novel pages only, swipe left/right to skip lines)
                     if (showMiniPlayer) {
                         val cur = state.currentChapter!!
                         val progress = if (cur.lineCount > 0) {
@@ -398,6 +427,7 @@ class MainActivity : ComponentActivity() {
                             SpeakerRole.F -> FemaleColor
                             else -> NarratorColor
                         }
+                        var dragAccum by remember { mutableFloatStateOf(0f) }
 
                         Box(
                             modifier = Modifier
@@ -408,6 +438,25 @@ class MainActivity : ComponentActivity() {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .pointerInput(Unit) {
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { dragAccum = 0f },
+                                            onDragCancel = { dragAccum = 0f },
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                dragAccum += dragAmount
+                                            },
+                                            onDragEnd = {
+                                                if (dragAccum > 80f) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    vm.prevLine()
+                                                } else if (dragAccum < -80f) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    vm.nextLine()
+                                                }
+                                                dragAccum = 0f
+                                            }
+                                        )
+                                    }
                                     .clickable { navigate(AppRoute.Player) },
                                 shape = RoundedCornerShape(18.dp),
                                 color = Color(0xF014141A),

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.krishna.swarkatha.data.*
+import com.krishna.swarkatha.ui.components.CleanSearchField
 import com.krishna.swarkatha.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -43,6 +44,9 @@ import kotlinx.coroutines.withContext
 fun GlossaryScreen(
     state: PlayerUiState,
     initialTab: Int = 0,
+    initialSort: GlossarySortOrder = GlossarySortOrder.CATEGORY,
+    onTabChanged: (Int) -> Unit = {},
+    onSortChanged: (GlossarySortOrder) -> Unit = {},
     onBack: () -> Unit,
     onScanAlbum: () -> Unit,
     onFixAlbum: () -> Unit,
@@ -71,7 +75,7 @@ fun GlossaryScreen(
     var loreCategoryFilter by remember { mutableStateOf<GlossaryCategory?>(null) }
     var pinnedOnly by remember { mutableStateOf(false) }
     var browseAllTerms by remember { mutableStateOf(false) }
-    var sortOrder by remember { mutableStateOf(GlossarySortOrder.CATEGORY) }
+    var sortOrder by remember(initialSort) { mutableStateOf(initialSort) }
     var compactView by remember { mutableStateOf(true) }
     var viewingEntry by remember { mutableStateOf<GlossaryEntry?>(null) }
 
@@ -238,7 +242,10 @@ fun GlossaryScreen(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) AccentOrange else Color.Transparent)
-                                .clickable { selectedTab = idx }
+                                .clickable {
+                                    selectedTab = idx
+                                    onTabChanged(idx)
+                                }
                                 .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -290,7 +297,9 @@ fun GlossaryScreen(
                         sortOrder = sortOrder,
                         onCycleSort = {
                             val vals = GlossarySortOrder.entries
-                            sortOrder = vals[(vals.indexOf(sortOrder) + 1) % vals.size]
+                            val next = vals[(vals.indexOf(sortOrder) + 1) % vals.size]
+                            sortOrder = next
+                            onSortChanged(next)
                         },
                         compactView = compactView,
                         onToggleCompact = { compactView = !compactView },
@@ -644,27 +653,10 @@ private fun LoreGlossaryPageTab(
     val showCategoryHome = !browseAll && !pinnedOnly && categoryFilter == null && search.isBlank() && entries.isNotEmpty()
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
+        CleanSearchField(
             value = search,
             onValueChange = onSearchChange,
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            singleLine = true,
-            placeholder = { Text("Search ${entries.size} terms, aliases, lore...", color = TextMuted, fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp)) },
-            trailingIcon = if (search.isNotEmpty()) {
-                {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(Icons.Rounded.Clear, contentDescription = "Clear", tint = TextMuted, modifier = Modifier.size(16.dp))
-                    }
-                }
-            } else null,
-            shape = RoundedCornerShape(50),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = AccentAmber.copy(alpha = 0.7f),
-                unfocusedBorderColor = GlassStroke,
-                focusedContainerColor = CardSurface,
-                unfocusedContainerColor = CardSurface
-            )
+            placeholder = "Search ${entries.size} terms, aliases, lore..."
         )
 
         if (entries.isEmpty()) {
@@ -1023,20 +1015,10 @@ private fun TtsRulesPageTab(
             }
         }
 
-        OutlinedTextField(
+        CleanSearchField(
             value = search,
             onValueChange = onSearchChange,
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            singleLine = true,
-            placeholder = { Text("Filter find/replace rules...", color = TextMuted, fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp)) },
-            shape = RoundedCornerShape(50),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = AccentAmber.copy(alpha = 0.7f),
-                unfocusedBorderColor = GlassStroke,
-                focusedContainerColor = CardSurface,
-                unfocusedContainerColor = CardSurface
-            )
+            placeholder = "Filter find/replace rules..."
         )
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
