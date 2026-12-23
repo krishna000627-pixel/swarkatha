@@ -173,7 +173,8 @@ data class ImportSummary(
     val bgmAdded: Int,
     val sfxAdded: Int,
     val hasCover: Boolean,
-    val glossaryAdded: Int = 0
+    val glossaryAdded: Int = 0,
+    val chapterNamesAdded: Int = 0
 )
 
 data class TtsVoiceInfo(

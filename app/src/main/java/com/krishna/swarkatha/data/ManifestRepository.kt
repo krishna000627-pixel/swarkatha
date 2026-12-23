@@ -20,15 +20,27 @@ class ManifestRepository(private val context: Context) {
     fun loadChapters(albumId: String): List<Chapter> {
         val chDir = File(File(albumsRoot, albumId), "chapters")
         if (!chDir.exists()) return emptyList()
+        val chapterNames = loadChapterNames(albumId)
         val files = chDir.listFiles()?.filter { it.extension.equals("json", ignoreCase = true) }?.sortedBy { it.name }.orEmpty()
         val list = mutableListOf<Chapter>()
         for (file in files) {
             runCatching {
                 val raw = file.readText(Charsets.UTF_8)
-                parseChapterJson(file.name, raw, albumId)?.let { list.add(it) }
+                parseChapterJson(file.name, raw, albumId)?.let { ch ->
+                    val customTitle = chapterNames[ch.number]?.takeIf { it.isNotBlank() }
+                    list.add(if (customTitle != null) ch.copy(title = customTitle) else ch)
+                }
             }
         }
         return list.sortedWith(compareBy({ it.number }, { it.id }))
+    }
+
+    fun loadChapterNames(albumId: String): Map<Int, String> {
+        val file = File(File(albumsRoot, albumId), "chaptername.json")
+        if (!file.exists()) return emptyMap()
+        return runCatching {
+            parseChapterNamesJson(file.readText(Charsets.UTF_8))
+        }.getOrDefault(emptyMap())
     }
 
     fun getAlbumDir(albumId: String): File = File(albumsRoot, albumId)
@@ -151,6 +163,7 @@ class ManifestRepository(private val context: Context) {
         var bgmAdded = 0
         var sfxAdded = 0
         var glossaryAdded = 0
+        var chapterNamesAdded = 0
         var coverAdded = false
 
         for (uri in uris) {
@@ -165,12 +178,15 @@ class ManifestRepository(private val context: Context) {
                         bgmAdded += sub.bgm
                         sfxAdded += sub.sfx
                         glossaryAdded += sub.glossary
+                        chapterNamesAdded += sub.chapterNames
                         if (sub.cover) coverAdded = true
                     }
                     lower.endsWith(".json") -> {
                         val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@runCatching
                         if (lower == "album.json") {
                             File(dir, "album.json").writeText(text, Charsets.UTF_8)
+                        } else if (lower in CHAPTER_NAME_FILES) {
+                            chapterNamesAdded += mergeChapterNamesJson(dir, text)
                         } else if (lower == "glossary.json" || lower == "lore.json" || lower == "terms.json") {
                             glossaryAdded += mergeGlossaryJson(dir, text)
                         } else if (parseChapterJson(safeName, text, albumId) != null) {
@@ -199,7 +215,7 @@ class ManifestRepository(private val context: Context) {
 
         ensureAlbumJson(dir, firstName.substringBeforeLast('.').replace('_', ' ').ifBlank { "Imported Album" })
         val meta = readAlbumMeta(dir) ?: return null
-        return ImportSummary(meta, chAdded, bgmAdded, sfxAdded, coverAdded || meta.coverPath != null, glossaryAdded)
+        return ImportSummary(meta, chAdded, bgmAdded, sfxAdded, coverAdded || meta.coverPath != null, glossaryAdded, chapterNamesAdded)
     }
 
     private fun importZipPack(uri: Uri, zipDisplayName: String): ImportSummary? {
@@ -213,16 +229,24 @@ class ManifestRepository(private val context: Context) {
         val counts = importZipIntoDir(uri, dir, chDir, bgmDir, sfxDir)
         ensureAlbumJson(dir, rawTitle)
         val meta = readAlbumMeta(dir) ?: return null
-        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover || meta.coverPath != null, counts.glossary)
+        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover || meta.coverPath != null, counts.glossary, counts.chapterNames)
     }
 
-    private data class ZipCounts(val chapters: Int, val bgm: Int, val sfx: Int, val cover: Boolean, val glossary: Int = 0)
+    private data class ZipCounts(
+        val chapters: Int,
+        val bgm: Int,
+        val sfx: Int,
+        val cover: Boolean,
+        val glossary: Int = 0,
+        val chapterNames: Int = 0
+    )
 
     private fun importZipIntoDir(uri: Uri, rootDir: File, chDir: File, bgmDir: File, sfxDir: File): ZipCounts {
         var chapters = 0
         var bgm = 0
         var sfx = 0
         var glossary = 0
+        var chapterNames = 0
         var cover = false
 
         runCatching {
@@ -240,6 +264,10 @@ class ManifestRepository(private val context: Context) {
                                 lowerBase == "album.json" -> {
                                     val incomingRaw = zis.readBytes().toString(Charsets.UTF_8)
                                     mergeAlbumJson(File(rootDir, "album.json"), incomingRaw)
+                                }
+                                lowerBase in CHAPTER_NAME_FILES -> {
+                                    val incomingRaw = zis.readBytes().toString(Charsets.UTF_8)
+                                    chapterNames += mergeChapterNamesJson(rootDir, incomingRaw)
                                 }
                                 lowerBase == "glossary.json" || lowerBase == "lore.json" || lowerBase == "terms.json" -> {
                                     val incomingRaw = zis.readBytes().toString(Charsets.UTF_8)
@@ -296,7 +324,25 @@ class ManifestRepository(private val context: Context) {
                 }
             }
         }
-        return ZipCounts(chapters, bgm, sfx, cover, glossary)
+        return ZipCounts(chapters, bgm, sfx, cover, glossary, chapterNames)
+    }
+
+    private fun mergeChapterNamesJson(rootDir: File, incomingRaw: String): Int {
+        val incoming = parseChapterNamesJson(incomingRaw)
+        if (incoming.isEmpty()) return 0
+        val file = File(rootDir, "chaptername.json")
+        val existing = runCatching {
+            if (file.exists()) parseChapterNamesJson(file.readText(Charsets.UTF_8)) else emptyMap()
+        }.getOrDefault(emptyMap())
+        val merged = sortedMapOf<Int, String>()
+        merged.putAll(existing)
+        merged.putAll(incoming)
+        val outObj = JSONObject()
+        merged.forEach { (num, title) ->
+            outObj.put(num.toString(), title)
+        }
+        file.writeText(outObj.toString(2), Charsets.UTF_8)
+        return incoming.size
     }
 
     private fun mergeGlossaryJson(rootDir: File, incomingRaw: String): Int {
@@ -356,7 +402,7 @@ class ManifestRepository(private val context: Context) {
         val sfxDir = File(dir, "sfx").apply { mkdirs() }
         val counts = importZipIntoDir(uri, dir, chDir, bgmDir, sfxDir)
         val meta = readAlbumMeta(dir) ?: return null
-        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover, counts.glossary)
+        return ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover, counts.glossary, counts.chapterNames)
     }
 
     private fun ensureAlbumJson(dir: File, fallbackTitle: String) {
@@ -465,8 +511,97 @@ class ManifestRepository(private val context: Context) {
 
     companion object {
         private val CHAPTER_NUM_REGEX = Regex("ch_(\\d+)", RegexOption.IGNORE_CASE)
+        private val ANY_NUM_REGEX = Regex("(\\d+)")
         private val SPEAKER_PREFIX_REGEX = Regex("^([NMF])\\s*:\\s*(.+)$")
         private val SFX_HINTS = listOf("sfx", "clash", "thunder", "slam", "whoosh", "bell", "chime", "impact")
+        private val CHAPTER_NAME_FILES = setOf(
+            "chaptername.json",
+            "chapternames.json",
+            "chapter_name.json",
+            "chapter_names.json",
+            "titles.json"
+        )
+
+        /**
+         * Parses chaptername.json in any common layout into a map of chapterNumber -> title:
+         *  - Object map: { "1": "Title One", "ch_002": "Title Two" }
+         *  - Array of strings (1-indexed): [ "Title One", "Title Two" ]
+         *  - Array of objects: [ { "chapter": 1, "title": "Title One" } ]
+         *  - Wrapped object: { "chapters": ... } or { "titles": ... }
+         */
+        fun parseChapterNamesJson(rawJson: String): Map<Int, String> {
+            val clean = rawJson.removePrefix("\uFEFF").trim()
+            if (clean.isEmpty()) return emptyMap()
+            val out = linkedMapOf<Int, String>()
+
+            fun parseArray(arr: JSONArray) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.opt(i) ?: continue
+                    when (item) {
+                        is String -> {
+                            val title = item.trim()
+                            if (title.isNotEmpty()) out[i + 1] = title
+                        }
+                        is JSONObject -> {
+                            val numRaw = item.opt("chapter")
+                                ?: item.opt("number")
+                                ?: item.opt("ch")
+                                ?: item.opt("ep")
+                                ?: item.opt("episode")
+                                ?: item.opt("index")
+                                ?: item.opt("id")
+                            val num = when (numRaw) {
+                                is Number -> numRaw.toInt()
+                                is String -> ANY_NUM_REGEX.find(numRaw)?.groupValues?.get(1)?.toIntOrNull()
+                                else -> null
+                            } ?: (i + 1)
+                            val title = listOf("title", "name", "chapterName", "chapter_name")
+                                .firstNotNullOfOrNull { key -> item.optString(key, "").trim().takeIf { it.isNotEmpty() } }
+                            if (num > 0 && title != null) out[num] = title
+                        }
+                    }
+                }
+            }
+
+            fun parseObject(obj: JSONObject, depth: Int = 0) {
+                // Unwrap common container keys when the object holds nested chapters/titles
+                if (depth == 0) {
+                    val wrapperKeys = listOf("chapters", "titles", "chapternames", "chapterNames", "data")
+                    for (wk in wrapperKeys) {
+                        val nested = obj.opt(wk)
+                        if (nested is JSONArray) {
+                            parseArray(nested)
+                            if (out.isNotEmpty()) return
+                        } else if (nested is JSONObject) {
+                            parseObject(nested, depth + 1)
+                            if (out.isNotEmpty()) return
+                        }
+                    }
+                }
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val num = CHAPTER_NUM_REGEX.find(k)?.groupValues?.get(1)?.toIntOrNull()
+                        ?: ANY_NUM_REGEX.find(k)?.groupValues?.get(1)?.toIntOrNull()
+                        ?: continue
+                    val v = obj.opt(k)
+                    val title = when (v) {
+                        is String -> v.trim()
+                        is JSONObject -> listOf("title", "name", "chapterName", "chapter_name")
+                            .firstNotNullOfOrNull { tk -> v.optString(tk, "").trim().takeIf { it.isNotEmpty() } }
+                        else -> null
+                    }
+                    if (num > 0 && !title.isNullOrBlank()) out[num] = title
+                }
+            }
+
+            if (clean.startsWith("[")) {
+                runCatching { parseArray(JSONArray(clean)) }
+            } else if (clean.startsWith("{")) {
+                runCatching { parseObject(JSONObject(clean)) }
+            }
+            return out
+        }
 
         fun parseChapterJson(fileName: String, rawJson: String, albumId: String): Chapter? {
             val arr = runCatching { JSONArray(rawJson) }.getOrNull() ?: return null
@@ -525,7 +660,9 @@ class ManifestRepository(private val context: Context) {
 
             if (lines.isEmpty()) return null
 
-            val number = CHAPTER_NUM_REGEX.find(fileName)?.groupValues?.get(1)?.toIntOrNull() ?: 999
+            val number = CHAPTER_NUM_REGEX.find(fileName)?.groupValues?.get(1)?.toIntOrNull()
+                ?: ANY_NUM_REGEX.find(fileName)?.groupValues?.get(1)?.toIntOrNull()
+                ?: 999
             val id = "${albumId}__${fileName.substringBeforeLast('.')}"
             val titleCandidate = lines.first().text.take(64)
             val dominantBgm = bgmCounts.maxByOrNull { it.value }?.key ?: "calm"

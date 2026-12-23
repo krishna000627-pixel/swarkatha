@@ -507,7 +507,7 @@ class MainActivity : ComponentActivity() {
                             )
 
                             AppRoute.About -> AboutScreen(
-                                versionName = "24.0.0",
+                                versionName = "25.0.0",
                                 onBack = { pop() },
                                 onToast = { vm.showToast(it) }
                             )
@@ -689,6 +689,9 @@ class MainActivity : ComponentActivity() {
                                     Text("• SFX cues: ${summary.sfxAdded}", color = TextPrimary)
                                     if (summary.glossaryAdded > 0) {
                                         Text("• Glossary terms: ${summary.glossaryAdded}", color = AccentAmber)
+                                    }
+                                    if (summary.chapterNamesAdded > 0) {
+                                        Text("• Chapter names: ${summary.chapterNamesAdded}", color = AccentAmber)
                                     }
                                 }
                             },
