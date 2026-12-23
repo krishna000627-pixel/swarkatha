@@ -144,31 +144,37 @@ fun SettingsHubScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
-                SettingsHubRow(
-                    icon = Icons.Rounded.RecordVoiceOver,
-                    iconTint = MaleColor,
-                    title = "Voices & Cast",
-                    subtitle = if (state.useCustomVoiceProfile && state.selectedAlbum != null) {
-                        "Custom profile for ${state.selectedAlbum?.title}"
-                    } else {
-                        "Global N / M / F voices, rate & pitch presets"
-                    },
-                    onClick = onOpenVoices
-                )
-                HorizontalDivider(color = GlassStroke, modifier = Modifier.padding(horizontal = 14.dp))
-                SettingsHubRow(
-                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                    iconTint = MoodCalm,
-                    title = "Audio & BGM/SFX",
-                    subtitle = "BGM ${if (state.bgmEnabled) "${(state.bgmVolume * 100).toInt()}%" else "Off"} • SFX ${if (state.sfxEnabled) "On" else "Off"} • Sleep timer",
-                    onClick = onOpenAudio
-                )
-                HorizontalDivider(color = GlassStroke, modifier = Modifier.padding(horizontal = 14.dp))
+                if (!state.readerModeEnabled) {
+                    SettingsHubRow(
+                        icon = Icons.Rounded.RecordVoiceOver,
+                        iconTint = MaleColor,
+                        title = "Voices & Cast",
+                        subtitle = if (state.useCustomVoiceProfile && state.selectedAlbum != null) {
+                            "Custom profile for ${state.selectedAlbum?.title}"
+                        } else {
+                            "Global N / M / F voices, rate & pitch presets"
+                        },
+                        onClick = onOpenVoices
+                    )
+                    HorizontalDivider(color = GlassStroke, modifier = Modifier.padding(horizontal = 14.dp))
+                    SettingsHubRow(
+                        icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                        iconTint = MoodCalm,
+                        title = "Audio & BGM/SFX",
+                        subtitle = "BGM ${if (state.bgmEnabled) "${(state.bgmVolume * 100).toInt()}%" else "Off"} • SFX ${if (state.sfxEnabled) "On" else "Off"} • Sleep timer",
+                        onClick = onOpenAudio
+                    )
+                    HorizontalDivider(color = GlassStroke, modifier = Modifier.padding(horizontal = 14.dp))
+                }
                 SettingsHubRow(
                     icon = Icons.Rounded.Tune,
                     iconTint = AccentAmber,
-                    title = "Playback & Focus",
-                    subtitle = "Speed ${formatSpeedLabel(state.globalSpeed)} • Focus ${if (state.audioFocusEnabled) "On" else "Off"} • Spoiler-safe & Lookup",
+                    title = if (state.readerModeEnabled) "Glossary & Reading" else "Playback & Focus",
+                    subtitle = if (state.readerModeEnabled) {
+                        "Spoiler-safe ${if (state.spoilerSafeGlossary) "On" else "Off"} • Empty categories ${if (state.hideEmptyGlossaryCategories) "Hidden" else "Shown"}"
+                    } else {
+                        "Speed ${formatSpeedLabel(state.globalSpeed)} • Focus ${if (state.audioFocusEnabled) "On" else "Off"} • Spoiler-safe & Lookup"
+                    },
                     onClick = onOpenPlayback
                 )
             }
@@ -229,7 +235,7 @@ fun SettingsHubScreen(
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("About SwarKatha", color = TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Made by Krishna ❤️ • v23.0.0 • GitHub repo", color = AccentAmber, fontSize = 11.5.sp)
+                    Text("Made by Krishna ❤️ • v24.0.0 • GitHub repo", color = AccentAmber, fontSize = 11.5.sp)
                 }
                 Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AccentAmber)
             }

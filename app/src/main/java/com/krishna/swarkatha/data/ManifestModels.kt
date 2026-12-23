@@ -104,12 +104,13 @@ enum class ReaderTheme(
     val textHex: Long,
     val mutedHex: Long,
     val surfaceHex: Long,
-    val highlightHex: Long
+    val borderHex: Long
 ) {
-    AMOLED("AMOLED", 0xFF000000, 0xFFEAEAF0, 0xFF8A8A9C, 0xFF121218, 0x26C4B5FD),
-    CHARCOAL("Charcoal", 0xFF18181D, 0xFFE5E5EC, 0xFF9898A8, 0xFF23232B, 0x28C4B5FD),
-    SEPIA("Sepia", 0xFFF4ECD8, 0xFF3E2F1E, 0xFF7B674F, 0xFFE8DCC2, 0x33D97706),
-    LIGHT("Light", 0xFFF9F9FB, 0xFF1C1C22, 0xFF6B6B7B, 0xFFEEEEF3, 0x228B5CF6)
+    MIDNIGHT("Midnight", 0xFF000000, 0xFFDADAE2, 0xFF7B7B8C, 0xFF0F0F14, 0x22FFFFFF),
+    SLATE("Slate", 0xFF181A1F, 0xFFDCE0E8, 0xFF868D9A, 0xFF21242B, 0x22FFFFFF),
+    SEPIA("Sepia", 0xFFF4ECD8, 0xFF3A2C1D, 0xFF7A664E, 0xFFE9DEC4, 0x223A2C1D),
+    PAPER("Paper", 0xFFFAF8F2, 0xFF1F1D1A, 0xFF726D65, 0xFFF0ECE2, 0x1F1F1D1A),
+    MINT("Mint", 0xFFE8F1E8, 0xFF1F2D21, 0xFF5D7260, 0xFFDCE8DC, 0x1F1F2D21)
 }
 
 data class AuditReport(
@@ -218,13 +219,19 @@ data class PlayerUiState(
     val headsetPauseEnabled: Boolean = true,
     val scriptFontSizeSp: Float = 18f,
     val readerModeEnabled: Boolean = false,
-    val readerTheme: ReaderTheme = ReaderTheme.AMOLED,
-    val readerFontSizeSp: Float = 18f,
-    val readerLineSpacing: Float = 1.55f,
-    val readerMarginDp: Int = 20,
-    val readerParagraphGapDp: Int = 14,
-    val readerUseSerif: Boolean = false,
-    val readerShowSpeakers: Boolean = true,
+    val readerTheme: ReaderTheme = ReaderTheme.SEPIA,
+    val readerFontSizeSp: Float = 18.5f,
+    val readerLineSpacing: Float = 1.62f,
+    val readerMarginDp: Int = 22,
+    val readerParagraphGapDp: Int = 12,
+    val readerUseSerif: Boolean = true,
+    val readerShowSpeakers: Boolean = false,
+    val readerJustifyText: Boolean = true,
+    val readerIndentParagraphs: Boolean = true,
+    val readerUnderlineGlossary: Boolean = true,
+    val readerVolumeScroll: Boolean = true,
+    val readerFocusRuler: Boolean = false,
+    val readerBrightness: Float = -1f,
     val readerKeepScreenOn: Boolean = true,
     val readerExtraDim: Float = 0f,
     val chapterSortOrder: ChapterSortOrder = ChapterSortOrder.NUMBER_ASC,

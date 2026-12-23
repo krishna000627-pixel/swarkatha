@@ -241,6 +241,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             readerParagraphGapDp = prefs.readerParagraphGapDp,
             readerUseSerif = prefs.readerUseSerif,
             readerShowSpeakers = prefs.readerShowSpeakers,
+            readerJustifyText = prefs.readerJustifyText,
+            readerIndentParagraphs = prefs.readerIndentParagraphs,
+            readerUnderlineGlossary = prefs.readerUnderlineGlossary,
+            readerVolumeScroll = prefs.readerVolumeScroll,
+            readerFocusRuler = prefs.readerFocusRuler,
+            readerBrightness = prefs.readerBrightness,
             readerKeepScreenOn = prefs.readerKeepScreenOn,
             readerExtraDim = prefs.readerExtraDim,
             chapterSortOrder = prefs.chapterSortOrder,
@@ -1458,6 +1464,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(readerExtraDim = next) }
     }
 
+    fun setReaderJustifyText(justify: Boolean) {
+        prefs.readerJustifyText = justify
+        _state.update { it.copy(readerJustifyText = justify) }
+    }
+
+    fun setReaderIndentParagraphs(indent: Boolean) {
+        prefs.readerIndentParagraphs = indent
+        _state.update { it.copy(readerIndentParagraphs = indent) }
+    }
+
+    fun setReaderUnderlineGlossary(underline: Boolean) {
+        prefs.readerUnderlineGlossary = underline
+        _state.update { it.copy(readerUnderlineGlossary = underline) }
+    }
+
+    fun setReaderVolumeScroll(enabled: Boolean) {
+        prefs.readerVolumeScroll = enabled
+        _state.update { it.copy(readerVolumeScroll = enabled) }
+    }
+
+    fun setReaderFocusRuler(enabled: Boolean) {
+        prefs.readerFocusRuler = enabled
+        _state.update { it.copy(readerFocusRuler = enabled) }
+    }
+
+    fun setReaderBrightness(brightness: Float) {
+        val next = if (brightness < 0f) -1f else brightness.coerceIn(0.05f, 1.0f)
+        prefs.readerBrightness = next
+        _state.update { it.copy(readerBrightness = next) }
+    }
+
     fun updateApplyGlossaryLive(enabled: Boolean) {
         prefs.applyGlossaryLive = enabled
         clearPreloadCache()
@@ -2063,6 +2100,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         readerParagraphGapDp = prefs.readerParagraphGapDp,
                         readerUseSerif = prefs.readerUseSerif,
                         readerShowSpeakers = prefs.readerShowSpeakers,
+                        readerJustifyText = prefs.readerJustifyText,
+                        readerIndentParagraphs = prefs.readerIndentParagraphs,
+                        readerUnderlineGlossary = prefs.readerUnderlineGlossary,
+                        readerVolumeScroll = prefs.readerVolumeScroll,
+                        readerFocusRuler = prefs.readerFocusRuler,
+                        readerBrightness = prefs.readerBrightness,
                         readerKeepScreenOn = prefs.readerKeepScreenOn,
                         readerExtraDim = prefs.readerExtraDim,
                         homeSortOrder = prefs.homeSortOrder,

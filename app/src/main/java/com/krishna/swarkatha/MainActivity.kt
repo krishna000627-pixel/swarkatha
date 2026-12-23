@@ -3,6 +3,7 @@ package com.krishna.swarkatha
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,6 +48,7 @@ import com.krishna.swarkatha.ui.components.CoverBitmapCache
 import com.krishna.swarkatha.ui.components.PlayingBars
 import com.krishna.swarkatha.ui.screens.*
 import com.krishna.swarkatha.ui.theme.*
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 sealed interface AppRoute {
     data object Home : AppRoute
@@ -66,6 +68,25 @@ sealed interface AppRoute {
 
 class MainActivity : ComponentActivity() {
     private val vm: PlayerViewModel by viewModels()
+    private val volumeScrollEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    @Volatile private var isReaderScreenActive = false
+    @Volatile private var isReaderVolumeScrollOn = false
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isReaderScreenActive && isReaderVolumeScrollOn && event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    volumeScrollEvents.tryEmit(1)
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    volumeScrollEvents.tryEmit(-1)
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onPause() {
         super.onPause()
@@ -101,6 +122,11 @@ class MainActivity : ComponentActivity() {
 
                 val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Home) }
                 val currentRoute = backStack.lastOrNull() ?: AppRoute.Home
+
+                SideEffect {
+                    isReaderScreenActive = currentRoute is AppRoute.Reader
+                    isReaderVolumeScrollOn = state.readerVolumeScroll
+                }
 
                 fun navigate(route: AppRoute) {
                     if (backStack.lastOrNull() != route) {
@@ -203,60 +229,98 @@ class MainActivity : ComponentActivity() {
                         label = "app_route"
                     ) { route ->
                         when (route) {
-                            AppRoute.Home -> HomeScreen(
-                                state = state,
-                                onImportNewPack = { importNewPackLauncher.launch(arrayOf("*/*")) },
-                                onOpenSettings = { navigate(AppRoute.Settings) },
-                                onSetHomeSort = { vm.setHomeSortOrder(it) },
-                                onOpenNovel = { album ->
-                                    if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
-                                    navigate(AppRoute.Novel)
-                                },
-                                onOpenNovelDetails = { album ->
-                                    if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
-                                    navigate(AppRoute.NovelDetails)
-                                },
-                                onUpdateAlbumZip = { album ->
-                                    if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
-                                    updatePackLauncher.launch(arrayOf("application/zip", "*/*"))
-                                },
-                                onDeleteAlbum = { vm.deleteAlbum(it.id) },
-                                onResumePlayer = {
-                                    if (state.currentChapter != null) {
-                                        navigate(if (state.readerModeEnabled) AppRoute.Reader else AppRoute.Player)
+                            AppRoute.Home -> if (state.readerModeEnabled) {
+                                ReaderHomeScreen(
+                                    state = state,
+                                    onImportNewPack = { importNewPackLauncher.launch(arrayOf("*/*")) },
+                                    onOpenSettings = { navigate(AppRoute.Settings) },
+                                    onSetHomeSort = { vm.setHomeSortOrder(it) },
+                                    onOpenBook = { album ->
+                                        if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
+                                        navigate(AppRoute.Novel)
+                                    },
+                                    onOpenBookDetails = { album ->
+                                        if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
+                                        navigate(AppRoute.NovelDetails)
+                                    },
+                                    onUpdateAlbumZip = { album ->
+                                        if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
+                                        updatePackLauncher.launch(arrayOf("application/zip", "*/*"))
+                                    },
+                                    onDeleteAlbum = { vm.deleteAlbum(it.id) },
+                                    onContinueReading = {
+                                        if (state.currentChapter != null) navigate(AppRoute.Reader)
                                     }
-                                }
-                            )
+                                )
+                            } else {
+                                HomeScreen(
+                                    state = state,
+                                    onImportNewPack = { importNewPackLauncher.launch(arrayOf("*/*")) },
+                                    onOpenSettings = { navigate(AppRoute.Settings) },
+                                    onSetHomeSort = { vm.setHomeSortOrder(it) },
+                                    onOpenNovel = { album ->
+                                        if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
+                                        navigate(AppRoute.Novel)
+                                    },
+                                    onOpenNovelDetails = { album ->
+                                        if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
+                                        navigate(AppRoute.NovelDetails)
+                                    },
+                                    onUpdateAlbumZip = { album ->
+                                        if (state.selectedAlbumId != album.id) vm.selectAlbum(album.id)
+                                        updatePackLauncher.launch(arrayOf("application/zip", "*/*"))
+                                    },
+                                    onDeleteAlbum = { vm.deleteAlbum(it.id) },
+                                    onResumePlayer = {
+                                        if (state.currentChapter != null) navigate(AppRoute.Player)
+                                    }
+                                )
+                            }
 
-                            AppRoute.Novel -> NovelScreen(
-                                state = state,
-                                listState = novelListState,
-                                onBack = { pop() },
-                                onSearchChange = { vm.updateSearch(it) },
-                                onSelectChapter = { ch ->
-                                    if (state.readerModeEnabled) {
+                            AppRoute.Novel -> if (state.readerModeEnabled) {
+                                ReaderNovelScreen(
+                                    state = state,
+                                    listState = novelListState,
+                                    onBack = { pop() },
+                                    onSearchChange = { vm.updateSearch(it) },
+                                    onSelectChapter = { ch ->
                                         vm.selectChapter(ch.id, startPlaying = false)
                                         navigate(AppRoute.Reader)
-                                    } else {
+                                    },
+                                    onMarkChapterCompleted = { vm.markChapterCompleted(it.id) },
+                                    onResetChapterProgress = { vm.resetChapterProgress(it.id) },
+                                    onSetSortOrder = { vm.setChapterSortOrder(it) },
+                                    onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
+                                    onOpenDetails = { navigate(AppRoute.NovelDetails) },
+                                    onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
+                                    onContinueReading = {
+                                        if (state.currentChapter != null) navigate(AppRoute.Reader)
+                                    }
+                                )
+                            } else {
+                                NovelScreen(
+                                    state = state,
+                                    listState = novelListState,
+                                    onBack = { pop() },
+                                    onSearchChange = { vm.updateSearch(it) },
+                                    onSelectChapter = { ch ->
                                         vm.selectChapter(ch.id, startPlaying = true)
                                         navigate(AppRoute.Player)
+                                    },
+                                    onMarkChapterCompleted = { vm.markChapterCompleted(it.id) },
+                                    onResetChapterProgress = { vm.resetChapterProgress(it.id) },
+                                    onSetSortOrder = { vm.setChapterSortOrder(it) },
+                                    onOpenReader = {
+                                        if (state.currentChapter != null) navigate(AppRoute.Reader)
+                                    },
+                                    onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
+                                    onOpenDetails = { navigate(AppRoute.NovelDetails) },
+                                    onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
+                                    onResumeClick = {
+                                        if (state.currentChapter != null) navigate(AppRoute.Player)
                                     }
-                                },
-                                onMarkChapterCompleted = { vm.markChapterCompleted(it.id) },
-                                onResetChapterProgress = { vm.resetChapterProgress(it.id) },
-                                onSetSortOrder = { vm.setChapterSortOrder(it) },
-                                onOpenReader = {
-                                    if (state.currentChapter != null) navigate(AppRoute.Reader)
-                                },
-                                onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
-                                onOpenDetails = { navigate(AppRoute.NovelDetails) },
-                                onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
-                                onResumeClick = {
-                                    if (state.currentChapter != null) {
-                                        navigate(if (state.readerModeEnabled) AppRoute.Reader else AppRoute.Player)
-                                    }
-                                }
-                            )
+                                )
+                            }
 
                             AppRoute.Player -> PlayerScreen(
                                 state = state,
@@ -282,8 +346,10 @@ class MainActivity : ComponentActivity() {
 
                             AppRoute.Reader -> ReaderScreen(
                                 state = state,
+                                volumeScrollEvents = volumeScrollEvents,
                                 onBack = { pop() },
                                 onSeekLine = { idx -> vm.updateReadingLineOnly(idx) },
+                                onSelectChapter = { ch -> vm.selectChapter(ch.id, startPlaying = false) },
                                 onPrevChapter = {
                                     val idx = state.chapters.indexOfFirst { it.id == state.currentChapterId }
                                     if (idx > 0) vm.selectChapter(state.chapters[idx - 1].id, startPlaying = false)
@@ -294,6 +360,7 @@ class MainActivity : ComponentActivity() {
                                         vm.selectChapter(state.chapters[idx + 1].id, startPlaying = false)
                                     }
                                 },
+                                onMarkChapterRead = { vm.markChapterCompleted(it.id) },
                                 onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
                                 onThemeChange = { vm.setReaderTheme(it) },
                                 onFontSizeChange = { vm.setReaderFontSizeSp(it) },
@@ -301,9 +368,16 @@ class MainActivity : ComponentActivity() {
                                 onMarginChange = { vm.setReaderMarginDp(it) },
                                 onParagraphGapChange = { vm.setReaderParagraphGapDp(it) },
                                 onUseSerifChange = { vm.setReaderUseSerif(it) },
+                                onJustifyTextChange = { vm.setReaderJustifyText(it) },
+                                onIndentParagraphsChange = { vm.setReaderIndentParagraphs(it) },
+                                onUnderlineGlossaryChange = { vm.setReaderUnderlineGlossary(it) },
                                 onShowSpeakersChange = { vm.setReaderShowSpeakers(it) },
+                                onVolumeScrollChange = { vm.setReaderVolumeScroll(it) },
+                                onFocusRulerChange = { vm.setReaderFocusRuler(it) },
+                                onBrightnessChange = { vm.setReaderBrightness(it) },
                                 onKeepScreenOnChange = { vm.setReaderKeepScreenOn(it) },
-                                onExtraDimChange = { vm.setReaderExtraDim(it) }
+                                onExtraDimChange = { vm.setReaderExtraDim(it) },
+                                onToast = { vm.showToast(it) }
                             )
 
                             is AppRoute.Glossary -> GlossaryScreen(
@@ -433,7 +507,7 @@ class MainActivity : ComponentActivity() {
                             )
 
                             AppRoute.About -> AboutScreen(
-                                versionName = "23.0.0",
+                                versionName = "24.0.0",
                                 onBack = { pop() },
                                 onToast = { vm.showToast(it) }
                             )

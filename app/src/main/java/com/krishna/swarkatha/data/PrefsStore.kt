@@ -67,34 +67,63 @@ class PrefsStore(context: Context) {
 
     var readerTheme: ReaderTheme
         get() {
-            val raw = prefs.getString("reader_theme", ReaderTheme.AMOLED.name)
-            return ReaderTheme.entries.firstOrNull { it.name == raw } ?: ReaderTheme.AMOLED
+            val raw = prefs.getString("reader_theme", ReaderTheme.SEPIA.name)
+            return when (raw) {
+                "AMOLED" -> ReaderTheme.MIDNIGHT
+                "CHARCOAL" -> ReaderTheme.SLATE
+                "LIGHT" -> ReaderTheme.PAPER
+                else -> ReaderTheme.entries.firstOrNull { it.name == raw } ?: ReaderTheme.MIDNIGHT
+            }
         }
         set(value) = prefs.edit().putString("reader_theme", value.name).apply()
 
     var readerFontSizeSp: Float
-        get() = prefs.getFloat("reader_font_size_sp", 18f).coerceIn(13f, 28f)
+        get() = prefs.getFloat("reader_font_size_sp", 18.5f).coerceIn(13f, 28f)
         set(value) = prefs.edit().putFloat("reader_font_size_sp", value.coerceIn(13f, 28f)).apply()
 
     var readerLineSpacing: Float
-        get() = prefs.getFloat("reader_line_spacing", 1.55f).coerceIn(1.2f, 2.0f)
-        set(value) = prefs.edit().putFloat("reader_line_spacing", value.coerceIn(1.2f, 2.0f)).apply()
+        get() = prefs.getFloat("reader_line_spacing", 1.62f).coerceIn(1.25f, 2.1f)
+        set(value) = prefs.edit().putFloat("reader_line_spacing", value.coerceIn(1.25f, 2.1f)).apply()
 
     var readerMarginDp: Int
-        get() = prefs.getInt("reader_margin_dp", 20).coerceIn(10, 40)
-        set(value) = prefs.edit().putInt("reader_margin_dp", value.coerceIn(10, 40)).apply()
+        get() = prefs.getInt("reader_margin_dp", 22).coerceIn(12, 42)
+        set(value) = prefs.edit().putInt("reader_margin_dp", value.coerceIn(12, 42)).apply()
 
     var readerParagraphGapDp: Int
-        get() = prefs.getInt("reader_para_gap_dp", 14).coerceIn(6, 26)
-        set(value) = prefs.edit().putInt("reader_para_gap_dp", value.coerceIn(6, 26)).apply()
+        get() = prefs.getInt("reader_para_gap_dp", 12).coerceIn(4, 26)
+        set(value) = prefs.edit().putInt("reader_para_gap_dp", value.coerceIn(4, 26)).apply()
 
     var readerUseSerif: Boolean
-        get() = prefs.getBoolean("reader_use_serif", false)
+        get() = prefs.getBoolean("reader_use_serif", true)
         set(value) = prefs.edit().putBoolean("reader_use_serif", value).apply()
 
     var readerShowSpeakers: Boolean
-        get() = prefs.getBoolean("reader_show_speakers", true)
+        get() = prefs.getBoolean("reader_show_speakers", false)
         set(value) = prefs.edit().putBoolean("reader_show_speakers", value).apply()
+
+    var readerJustifyText: Boolean
+        get() = prefs.getBoolean("reader_justify_text", true)
+        set(value) = prefs.edit().putBoolean("reader_justify_text", value).apply()
+
+    var readerIndentParagraphs: Boolean
+        get() = prefs.getBoolean("reader_indent_paragraphs", true)
+        set(value) = prefs.edit().putBoolean("reader_indent_paragraphs", value).apply()
+
+    var readerUnderlineGlossary: Boolean
+        get() = prefs.getBoolean("reader_underline_glossary", true)
+        set(value) = prefs.edit().putBoolean("reader_underline_glossary", value).apply()
+
+    var readerVolumeScroll: Boolean
+        get() = prefs.getBoolean("reader_volume_scroll", true)
+        set(value) = prefs.edit().putBoolean("reader_volume_scroll", value).apply()
+
+    var readerFocusRuler: Boolean
+        get() = prefs.getBoolean("reader_focus_ruler", false)
+        set(value) = prefs.edit().putBoolean("reader_focus_ruler", value).apply()
+
+    var readerBrightness: Float
+        get() = prefs.getFloat("reader_brightness", -1f)
+        set(value) = prefs.edit().putFloat("reader_brightness", value).apply()
 
     var readerKeepScreenOn: Boolean
         get() = prefs.getBoolean("reader_keep_screen_on", true)
