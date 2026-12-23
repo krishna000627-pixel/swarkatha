@@ -61,6 +61,10 @@ class PrefsStore(context: Context) {
         set(value) = prefs.edit().putFloat("script_font_size_sp", value.coerceIn(13f, 26f)).apply()
 
     // Reader Mode preferences
+    var readerModeEnabled: Boolean
+        get() = prefs.getBoolean("reader_mode_enabled", false)
+        set(value) = prefs.edit().putBoolean("reader_mode_enabled", value).apply()
+
     var readerTheme: ReaderTheme
         get() {
             val raw = prefs.getString("reader_theme", ReaderTheme.AMOLED.name)

@@ -193,7 +193,13 @@ class MultiVoiceTtsEngine(
             return utteranceId
         }
         isSpeakingLive = true
-        engine.speak(clean, mode, null, utteranceId)
+        val res = runCatching {
+            engine.speak(clean, mode, null, utteranceId)
+        }.getOrDefault(TextToSpeech.ERROR)
+        if (res != TextToSpeech.SUCCESS) {
+            isSpeakingLive = false
+            mainHandler.post { onError("Speech error ($res)") }
+        }
         return utteranceId
     }
 

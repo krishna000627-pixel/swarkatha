@@ -217,6 +217,7 @@ data class PlayerUiState(
     val audioFocusEnabled: Boolean = true,
     val headsetPauseEnabled: Boolean = true,
     val scriptFontSizeSp: Float = 18f,
+    val readerModeEnabled: Boolean = false,
     val readerTheme: ReaderTheme = ReaderTheme.AMOLED,
     val readerFontSizeSp: Float = 18f,
     val readerLineSpacing: Float = 1.55f,

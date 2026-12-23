@@ -227,7 +227,8 @@ class PlaybackNotificationService : Service() {
         )
 
         val prevIntent = servicePendingIntent(ACTION_PREV, 1)
-        val toggleIntent = servicePendingIntent(ACTION_TOGGLE_PLAY, 2)
+        val playPauseAction = if (isPlaying) ACTION_PAUSE else ACTION_PLAY
+        val playPauseIntent = servicePendingIntent(playPauseAction, 2)
         val nextIntent = servicePendingIntent(ACTION_NEXT, 3)
 
         val playPauseIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
@@ -244,7 +245,7 @@ class PlaybackNotificationService : Service() {
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_media_previous, "Prev", prevIntent)
-            .addAction(playPauseIcon, playPauseLabel, toggleIntent)
+            .addAction(playPauseIcon, playPauseLabel, playPauseIntent)
             .addAction(android.R.drawable.ic_media_next, "Next", nextIntent)
             .setStyle(
                 MediaStyle()

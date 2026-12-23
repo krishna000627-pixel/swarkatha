@@ -1,11 +1,14 @@
 package com.krishna.swarkatha.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,13 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.krishna.swarkatha.R
 import com.krishna.swarkatha.data.*
 import com.krishna.swarkatha.ui.components.formatBytes
 import com.krishna.swarkatha.ui.components.formatSpeedLabel
@@ -80,17 +86,56 @@ private fun SettingsPageScaffold(
 fun SettingsHubScreen(
     state: PlayerUiState,
     onBack: () -> Unit,
+    onReaderModeChange: (Boolean) -> Unit,
     onOpenVoices: () -> Unit,
     onOpenAudio: () -> Unit,
     onOpenPlayback: () -> Unit,
     onOpenSystem: () -> Unit,
-    onOpenCrashLog: () -> Unit
+    onOpenCrashLog: () -> Unit,
+    onOpenAbout: () -> Unit
 ) {
     SettingsPageScaffold(
         title = "Settings",
-        subtitle = state.ttsStatusText,
+        subtitle = if (state.readerModeEnabled) "Reader Mode active (No TTS)" else state.ttsStatusText,
         onBack = onBack
     ) {
+        Text("APP MODE", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = CardSurface,
+            border = BorderStroke(0.75.dp, if (state.readerModeEnabled) AccentAmber.copy(alpha = 0.55f) else GlassStroke),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AccentOrange.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(20.dp))
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Reader Mode (No TTS)", color = TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (state.readerModeEnabled) "Chapters open in pure Reader with clickable glossary"
+                        else "Off — chapters open in normal Audio Player",
+                        color = if (state.readerModeEnabled) AccentAmber else TextSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+                Switch(checked = state.readerModeEnabled, onCheckedChange = onReaderModeChange)
+            }
+        }
+
         Text("PREFERENCES", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         Surface(
             shape = RoundedCornerShape(18.dp),
@@ -157,13 +202,38 @@ fun SettingsHubScreen(
             }
         }
 
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "SwarKatha • Per-novel isolated audio library",
-            color = TextMuted,
-            fontSize = 11.5.sp,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
+        Text("ABOUT", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = CardSurface,
+            border = BorderStroke(0.75.dp, AccentAmber.copy(alpha = 0.3f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenAbout)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.avatar_krishna),
+                    contentDescription = "Krishna",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, AccentAmber.copy(alpha = 0.7f), CircleShape)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("About SwarKatha", color = TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Made by Krishna ❤️ • v23.0.0 • GitHub repo", color = AccentAmber, fontSize = 11.5.sp)
+                }
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AccentAmber)
+            }
+        }
     }
 }
 

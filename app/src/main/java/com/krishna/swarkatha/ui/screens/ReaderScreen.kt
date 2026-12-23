@@ -13,8 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -22,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -35,10 +33,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,8 +51,6 @@ import com.krishna.swarkatha.data.PlayerUiState
 import com.krishna.swarkatha.data.ReaderTheme
 import com.krishna.swarkatha.data.SpeakerRole
 import com.krishna.swarkatha.ui.components.CleanSearchField
-import com.krishna.swarkatha.ui.components.PlayingBars
-import com.krishna.swarkatha.ui.components.formatDurationEstimate
 import com.krishna.swarkatha.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -60,13 +62,62 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private data class TermSpan(
+    val start: Int,
+    val end: Int,
+    val entry: GlossaryEntry
+)
+
+/**
+ * Finds non-overlapping case-insensitive occurrences of glossary terms & aliases
+ * inside a single line (longest match wins).
+ */
+private fun findInlineTermSpans(
+    text: String,
+    patterns: List<Pair<String, GlossaryEntry>>
+): List<TermSpan> {
+    if (text.isBlank() || patterns.isEmpty()) return emptyList()
+    val lower = text.lowercase()
+    val hits = ArrayList<TermSpan>()
+    for ((pat, entry) in patterns) {
+        var from = 0
+        while (true) {
+            val idx = lower.indexOf(pat, startIndex = from)
+            if (idx < 0) break
+            val end = idx + pat.length
+            // Word boundary check for pure ASCII/Latin words so e.g. "qi" doesn't match inside "quiet"
+            val isAsciiWord = pat.all { it.code < 128 && (it.isLetterOrDigit() || it == ' ' || it == '-') }
+            val leftOk = !isAsciiWord || idx == 0 || !lower[idx - 1].isLetterOrDigit()
+            val rightOk = !isAsciiWord || end >= lower.length || !lower[end].isLetterOrDigit()
+            if (leftOk && rightOk) {
+                var overlaps = false
+                for (existing in hits) {
+                    if (idx < existing.end && end > existing.start) {
+                        overlaps = true
+                        break
+                    }
+                }
+                if (!overlaps) {
+                    hits.add(TermSpan(idx, end, entry))
+                }
+            }
+            from = idx + pat.length.coerceAtLeast(1)
+        }
+    }
+    if (hits.size > 1) hits.sortBy { it.start }
+    return hits
+}
+
+/**
+ * Pure distraction-free Reader Mode (NO TTS controls).
+ * Highlights/underlines glossary terms inline so tapping any term opens a read-only info sheet.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderScreen(
     state: PlayerUiState,
     onBack: () -> Unit,
-    onTogglePlay: () -> Unit,
-    onSeekLine: (Int, Boolean) -> Unit,
+    onSeekLine: (Int) -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onOpenGlossary: () -> Unit,
@@ -91,7 +142,6 @@ fun ReaderScreen(
     val textColor = Color(theme.textHex)
     val mutedColor = Color(theme.mutedHex)
     val surfaceColor = Color(theme.surfaceHex)
-    val highlightColor = Color(theme.highlightHex)
     val accentColor = if (theme == ReaderTheme.LIGHT || theme == ReaderTheme.SEPIA) Color(0xFFD97706) else AccentAmber
     val fontFamily = if (state.readerUseSerif) FontFamily.Serif else FontFamily.SansSerif
 
@@ -99,13 +149,13 @@ fun ReaderScreen(
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showCustomizeSheet by remember { mutableStateOf(false) }
-    var showLookupDialog by remember { mutableStateOf(false) }
+    var selectedTermEntry by remember { mutableStateOf<GlossaryEntry?>(null) }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var dragLine by remember { mutableIntStateOf(state.currentLineIndex) }
 
     val listState = rememberLazyListState()
 
-    // Keep screen on while Reader Mode is active and enabled
+    // Keep screen on while reading if enabled
     DisposableEffect(state.readerKeepScreenOn, context) {
         val window = context.findActivity()?.window
         if (state.readerKeepScreenOn) {
@@ -127,67 +177,57 @@ fun ReaderScreen(
     val curChIdx = state.chapters.indexOfFirst { it.id == chapter?.id }
     val nextChapter = if (curChIdx >= 0) state.chapters.getOrNull(curChIdx + 1) else null
 
-    val remainingChars = remember(chapter?.id, state.currentLineIndex) {
-        if (chapter == null) 0
-        else chapter.lines.drop(state.currentLineIndex).sumOf { it.text.length }
-    }
-    val timeLeftLabel = formatDurationEstimate(remainingChars, state.globalSpeed)
-
-    // Async glossary matches for the active line
-    val currentLineText = state.currentLine?.text.orEmpty()
-    val currentLineMatches by produceState(
-        initialValue = emptyList<GlossaryEntry>(),
-        key1 = currentLineText,
+    // Precompute inline glossary highlight spans off the main thread for smooth scrolling
+    val inlineSpansByLine by produceState(
+        initialValue = emptyMap<Int, List<TermSpan>>(),
+        key1 = chapter?.id,
         key2 = state.glossaryEntries,
         key3 = !state.hideGlossaryForAlbum
     ) {
-        if (state.hideGlossaryForAlbum || currentLineText.isBlank() || state.glossaryEntries.isEmpty()) {
-            value = emptyList()
+        if (chapter == null || state.hideGlossaryForAlbum || state.glossaryEntries.isEmpty()) {
+            value = emptyMap()
         } else {
             value = withContext(Dispatchers.Default) {
-                state.glossaryEntries.filter { e ->
-                    (e.term.length >= 2 && currentLineText.contains(e.term, ignoreCase = true)) ||
-                        (e.alias.length >= 3 && currentLineText.contains(e.alias, ignoreCase = true))
-                }.take(10)
+                val patterns = ArrayList<Pair<String, GlossaryEntry>>(state.glossaryEntries.size * 2)
+                for (entry in state.glossaryEntries) {
+                    val t = entry.term.trim().lowercase()
+                    if (t.length >= 2) patterns.add(t to entry)
+                    if (entry.alias.isNotBlank()) {
+                        entry.alias.split(',', '/', '|', ';').forEach { raw ->
+                            val a = raw.trim().lowercase()
+                            if (a.length >= 3 && a != t) patterns.add(a to entry)
+                        }
+                    }
+                }
+                patterns.sortByDescending { it.first.length }
+                val map = HashMap<Int, List<TermSpan>>()
+                for (line in chapter.lines) {
+                    val spans = findInlineTermSpans(line.text, patterns)
+                    if (spans.isNotEmpty()) map[line.index] = spans
+                }
+                map
             }
         }
     }
 
-    // Center the active TTS line vertically whenever it changes while playing (or chapter opens)
-    suspend fun scrollItemToCenter(listIndex: Int, animate: Boolean) {
-        val layoutInfo = listState.layoutInfo
-        val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
-        var itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == listIndex }
-        if (itemInfo == null) {
-            listState.scrollToItem(listIndex)
-            withFrameNanos { }
-            val updated = listState.layoutInfo
-            val newCenter = (updated.viewportStartOffset + updated.viewportEndOffset) / 2
-            itemInfo = updated.visibleItemsInfo.firstOrNull { it.index == listIndex }
-            if (itemInfo != null) {
-                val delta = (itemInfo.offset + itemInfo.size / 2) - newCenter
-                if (animate) listState.animateScrollBy(delta.toFloat())
-                else listState.scrollBy(delta.toFloat())
-            }
-        } else {
-            val delta = (itemInfo.offset + itemInfo.size / 2) - viewportCenter
-            if (animate) listState.animateScrollBy(delta.toFloat())
-            else listState.scrollBy(delta.toFloat())
-        }
-    }
-
-    // Initial jump on open or chapter switch (offset +1 because index 0 is the chapter header)
+    // Jump to saved reading line when opening a chapter
     LaunchedEffect(chapter?.id) {
         if (chapter != null && searchQuery.isBlank() && state.currentLineIndex in chapter.lines.indices) {
-            withFrameNanos { }
-            scrollItemToCenter(state.currentLineIndex + 1, animate = false)
+            listState.scrollToItem((state.currentLineIndex + 1).coerceAtLeast(0))
         }
     }
 
-    // Smooth vertical centering on live TTS progression
-    LaunchedEffect(state.currentLineIndex, state.isPlaying, searchQuery) {
-        if (chapter != null && searchQuery.isBlank() && state.currentLineIndex in chapter.lines.indices) {
-            scrollItemToCenter(state.currentLineIndex + 1, animate = true)
+    // Persist reading progress smoothly as user scrolls through lines
+    val firstVisibleLineIndex by remember(chapter?.id, searchQuery) {
+        derivedStateOf {
+            val raw = (listState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+            if (chapter != null && searchQuery.isBlank()) raw.coerceIn(0, (chapter.lineCount - 1).coerceAtLeast(0))
+            else state.currentLineIndex
+        }
+    }
+    LaunchedEffect(firstVisibleLineIndex) {
+        if (chapter != null && searchQuery.isBlank() && !isDraggingSlider && firstVisibleLineIndex != state.currentLineIndex) {
+            onSeekLine(firstVisibleLineIndex)
         }
     }
 
@@ -210,14 +250,14 @@ fun ReaderScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = 92.dp,
-                    bottom = 180.dp,
+                    top = 86.dp,
+                    bottom = 128.dp,
                     start = state.readerMarginDp.dp,
                     end = state.readerMarginDp.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(state.readerParagraphGapDp.dp)
             ) {
-                // Chapter title header (index 0)
+                // Chapter Header
                 item(key = "reader_header_${chapter.id}") {
                     Column(
                         modifier = Modifier
@@ -244,6 +284,14 @@ fun ReaderScreen(
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = fontFamily
                         )
+                        if (!state.hideGlossaryForAlbum && inlineSpansByLine.isNotEmpty()) {
+                            Text(
+                                text = "Tap any underlined term for lore",
+                                color = mutedColor.copy(alpha = 0.78f),
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
                         HorizontalDivider(
                             color = mutedColor.copy(alpha = 0.22f),
                             modifier = Modifier.padding(top = 8.dp)
@@ -265,83 +313,113 @@ fun ReaderScreen(
                         items = visibleLines,
                         key = { _, line -> "${chapter.id}_${line.index}" }
                     ) { _, line ->
-                        val isCurrent = line.index == state.currentLineIndex
                         val roleColor = when (line.role) {
                             SpeakerRole.M -> MaleColor
                             SpeakerRole.F -> FemaleColor
                             SpeakerRole.N -> mutedColor
                         }
+                        val spans = inlineSpansByLine[line.index].orEmpty()
+
+                        val annotated: AnnotatedString = remember(line.text, spans, theme, textColor) {
+                            if (spans.isEmpty()) {
+                                AnnotatedString(line.text)
+                            } else {
+                                buildAnnotatedString {
+                                    append(line.text)
+                                    spans.forEach { span ->
+                                        val catColor = glossaryCategoryColor(span.entry.category)
+                                        val termTint = if (theme == ReaderTheme.LIGHT || theme == ReaderTheme.SEPIA) {
+                                            catColor.copy(alpha = 0.14f)
+                                        } else {
+                                            catColor.copy(alpha = 0.18f)
+                                        }
+                                        val textHighlight = if (theme == ReaderTheme.LIGHT || theme == ReaderTheme.SEPIA) {
+                                            Color(0xFF92400E)
+                                        } else {
+                                            catColor
+                                        }
+                                        addStyle(
+                                            style = SpanStyle(
+                                                color = textHighlight,
+                                                background = termTint,
+                                                textDecoration = TextDecoration.Underline,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            start = span.start.coerceIn(0, line.text.length),
+                                            end = span.end.coerceIn(0, line.text.length)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        var textLayout by remember(line.text, spans) { mutableStateOf<TextLayoutResult?>(null) }
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isCurrent) highlightColor else Color.Transparent)
-                                .clickable {
-                                    if (isCurrent) {
-                                        chromeVisible = !chromeVisible
-                                    } else {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSeekLine(line.index, state.isPlaying)
-                                    }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.Top
                         ) {
                             if (state.readerShowSpeakers && line.role != SpeakerRole.N) {
                                 Box(
                                     modifier = Modifier
-                                        .padding(top = 5.dp)
+                                        .padding(top = 6.dp)
                                         .width(3.dp)
                                         .height(18.dp)
                                         .clip(RoundedCornerShape(50))
-                                        .background(roleColor.copy(alpha = if (isCurrent) 1f else 0.55f))
+                                        .background(roleColor.copy(alpha = 0.65f))
                                 )
                             }
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                if (state.readerShowSpeakers && (isCurrent || line.role != SpeakerRole.N)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (isCurrent && state.isPlaying) {
-                                            PlayingBars(
-                                                color = accentColor,
-                                                maxHeight = 10.dp,
-                                                barWidth = 2.dp,
-                                                isPlaying = true
-                                            )
-                                        }
-                                        Text(
-                                            text = when (line.role) {
-                                                SpeakerRole.M -> "MALE"
-                                                SpeakerRole.F -> "FEMALE"
-                                                SpeakerRole.N -> "LINE ${line.index + 1}"
-                                            },
-                                            color = if (isCurrent) accentColor else roleColor.copy(alpha = 0.78f),
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.8.sp
-                                        )
-                                    }
+                                if (state.readerShowSpeakers && line.role != SpeakerRole.N) {
+                                    Text(
+                                        text = when (line.role) {
+                                            SpeakerRole.M -> "MALE"
+                                            SpeakerRole.F -> "FEMALE"
+                                            SpeakerRole.N -> ""
+                                        },
+                                        color = roleColor.copy(alpha = 0.85f),
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp
+                                    )
                                 }
                                 Text(
-                                    text = line.text,
-                                    color = if (isCurrent) textColor else textColor.copy(alpha = 0.84f),
+                                    text = annotated,
+                                    color = textColor,
                                     fontSize = state.readerFontSizeSp.sp,
                                     lineHeight = (state.readerFontSizeSp * state.readerLineSpacing).sp,
-                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontFamily = fontFamily
+                                    fontFamily = fontFamily,
+                                    onTextLayout = { textLayout = it },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .pointerInput(spans) {
+                                            detectTapGestures { pos ->
+                                                val layout = textLayout
+                                                if (layout != null && spans.isNotEmpty()) {
+                                                    val offset = layout.getOffsetForPosition(pos)
+                                                    val hit = spans.firstOrNull { offset in it.start until it.end }
+                                                    if (hit != null) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        selectedTermEntry = hit.entry
+                                                        return@detectTapGestures
+                                                    }
+                                                }
+                                                chromeVisible = !chromeVisible
+                                            }
+                                        }
                                 )
                             }
                         }
                     }
                 }
 
-                // End-of-chapter Next card
+                // End-of-chapter Next Episode card
                 if (nextChapter != null && searchQuery.isBlank()) {
                     item(key = "reader_next_${nextChapter.id}") {
                         Surface(
@@ -391,7 +469,7 @@ fun ReaderScreen(
             }
         }
 
-        // Compact floating progress indicator when chrome is hidden
+        // Compact floating progress pill when chrome is hidden
         AnimatedVisibility(
             visible = !chromeVisible && chapter != null,
             enter = fadeIn(),
@@ -405,7 +483,7 @@ fun ReaderScreen(
             } else 0
             Surface(
                 shape = RoundedCornerShape(50),
-                color = surfaceColor.copy(alpha = 0.85f),
+                color = surfaceColor.copy(alpha = 0.88f),
                 border = BorderStroke(0.5.dp, mutedColor.copy(alpha = 0.25f)),
                 modifier = Modifier.clickable { chromeVisible = true }
             ) {
@@ -419,7 +497,7 @@ fun ReaderScreen(
             }
         }
 
-        // Top Chrome Bar
+        // Top Chrome Bar (Pure reading — zero TTS buttons)
         AnimatedVisibility(
             visible = chromeVisible,
             enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
@@ -449,7 +527,7 @@ fun ReaderScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = chapter?.title ?: "Reader Mode",
+                                text = chapter?.title ?: "Reader",
                                 color = textColor,
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -474,14 +552,11 @@ fun ReaderScreen(
                             )
                         }
                         if (!state.hideGlossaryForAlbum) {
-                            IconButton(onClick = {
-                                if (currentLineMatches.isNotEmpty()) showLookupDialog = true
-                                else onOpenGlossary()
-                            }) {
+                            IconButton(onClick = onOpenGlossary) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.MenuBook,
                                     contentDescription = "Glossary",
-                                    tint = if (currentLineMatches.isNotEmpty()) accentColor else textColor
+                                    tint = textColor
                                 )
                             }
                         }
@@ -511,7 +586,7 @@ fun ReaderScreen(
             }
         }
 
-        // Bottom Chrome Bar
+        // Bottom Chrome Bar (Pure reading navigation — zero TTS controls)
         AnimatedVisibility(
             visible = chromeVisible && chapter != null,
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
@@ -520,7 +595,7 @@ fun ReaderScreen(
         ) {
             val total = chapter?.lineCount ?: 0
             val activeDisplayLine = if (isDraggingSlider) dragLine else state.currentLineIndex
-            val previewSnippet = chapter?.lines?.getOrNull(activeDisplayLine)?.text.orEmpty()
+            val pct = if (total > 0) (((activeDisplayLine + 1).toFloat() / total.toFloat()) * 100f).roundToInt() else 0
 
             Surface(
                 color = surfaceColor.copy(alpha = 0.96f),
@@ -528,94 +603,52 @@ fun ReaderScreen(
                 border = BorderStroke(0.5.dp, mutedColor.copy(alpha = 0.16f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AnimatedVisibility(visible = isDraggingSlider && previewSnippet.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = bgColor.copy(alpha = 0.92f),
-                            border = BorderStroke(0.5.dp, accentColor.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
-                        ) {
-                            Text(
-                                text = "Line ${activeDisplayLine + 1}: $previewSnippet",
-                                color = textColor,
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    IconButton(onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onPrevChapter()
+                    }) {
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Episode", tint = textColor)
+                    }
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (total > 0) {
+                            Slider(
+                                value = activeDisplayLine.toFloat(),
+                                onValueChange = {
+                                    isDraggingSlider = true
+                                    dragLine = it.toInt().coerceIn(0, (total - 1).coerceAtLeast(0))
+                                },
+                                onValueChangeFinished = {
+                                    isDraggingSlider = false
+                                    onSeekLine(dragLine)
+                                },
+                                valueRange = 0f..(total - 1).coerceAtLeast(1).toFloat(),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = accentColor,
+                                    activeTrackColor = accentColor,
+                                    inactiveTrackColor = mutedColor.copy(alpha = 0.25f)
+                                ),
+                                modifier = Modifier.fillMaxWidth().height(24.dp)
                             )
                         }
-                    }
-
-                    if (total > 0) {
-                        Slider(
-                            value = activeDisplayLine.toFloat(),
-                            onValueChange = {
-                                isDraggingSlider = true
-                                dragLine = it.toInt().coerceIn(0, (total - 1).coerceAtLeast(0))
-                            },
-                            onValueChangeFinished = {
-                                isDraggingSlider = false
-                                onSeekLine(dragLine, state.isPlaying)
-                            },
-                            valueRange = 0f..(total - 1).coerceAtLeast(1).toFloat(),
-                            colors = SliderDefaults.colors(
-                                thumbColor = accentColor,
-                                activeTrackColor = accentColor,
-                                inactiveTrackColor = mutedColor.copy(alpha = 0.25f)
-                            ),
-                            modifier = Modifier.fillMaxWidth().height(26.dp)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        IconButton(onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onPrevChapter()
-                        }) {
-                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Episode", tint = textColor)
-                        }
                         Text(
-                            text = if (total > 0) "Line ${activeDisplayLine + 1}/$total • $timeLeftLabel" else "",
+                            text = if (total > 0) "Line ${activeDisplayLine + 1}/$total • $pct%" else "",
                             color = mutedColor,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
                         )
-                        Surface(
-                            shape = CircleShape,
-                            color = accentColor,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onTogglePlay()
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = "Play/Pause TTS",
-                                    tint = if (theme == ReaderTheme.AMOLED || theme == ReaderTheme.CHARCOAL) Color.Black else Color.White,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
-                        }
-                        IconButton(onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onNextChapter()
-                        }) {
-                            Icon(Icons.Rounded.SkipNext, contentDescription = "Next Episode", tint = textColor)
-                        }
+                    }
+                    IconButton(onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNextChapter()
+                    }) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Next Episode", tint = textColor)
                     }
                 }
             }
@@ -631,62 +664,136 @@ fun ReaderScreen(
         }
     }
 
-    // Inline Glossary Lookup Dialog (read-only)
-    if (showLookupDialog) {
-        val revealed = remember(state.spoilerSafeGlossary, currentLineMatches) { mutableStateMapOf<String, Boolean>() }
-        AlertDialog(
-            onDismissRequest = { showLookupDialog = false },
+    // Inline Glossary Term Detail Sheet (read-only)
+    selectedTermEntry?.let { entry ->
+        val catColor = glossaryCategoryColor(entry.category)
+        var revealed by remember(entry.id, state.spoilerSafeGlossary) { mutableStateOf(!state.spoilerSafeGlossary) }
+        ModalBottomSheet(
+            onDismissRequest = { selectedTermEntry = null },
             containerColor = DeepSurface,
-            title = { Text("Terms in Current Line", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
-            text = {
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0x44FFFFFF)) }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    itemsIndexed(currentLineMatches, key = { _, e -> e.id }) { _, entry ->
-                        val catColor = glossaryCategoryColor(entry.category)
-                        val isRevealed = !state.spoilerSafeGlossary || revealed[entry.id] == true
+                    Text(
+                        text = entry.term,
+                        color = TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = catColor.copy(alpha = 0.18f),
+                        border = BorderStroke(0.5.dp, catColor.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = entry.category.label.uppercase(),
+                            color = catColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (entry.alias.isNotBlank()) {
+                    Text(
+                        text = "Also known as: ${entry.alias}",
+                        color = AccentAmber,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                if (entry.pronunciation.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = TextMuted, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = entry.pronunciation,
+                            color = TextSecondary,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = GlassStroke)
+
+                if (entry.description.isNotBlank()) {
+                    if (revealed) {
+                        Text(
+                            text = entry.description,
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            lineHeight = 21.sp
+                        )
+                    } else {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = CardSurface,
-                            border = BorderStroke(0.5.dp, catColor.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
+                            border = BorderStroke(0.75.dp, AccentAmber.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { revealed = true }
                         ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(entry.term, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                    Text(entry.category.label.uppercase(), color = catColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                }
-                                if (entry.alias.isNotBlank()) {
-                                    Text(entry.alias, color = AccentAmber, fontSize = 11.5.sp)
-                                }
-                                if (entry.description.isNotBlank()) {
-                                    if (isRevealed) {
-                                        Text(entry.description, color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
-                                    } else {
-                                        Text(
-                                            "Tap to reveal lore",
-                                            color = AccentAmber,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.clickable { revealed[entry.id] = true }.padding(vertical = 2.dp)
-                                        )
-                                    }
-                                }
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Visibility, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp))
+                                Text(
+                                    "Spoiler-safe active — tap to reveal description",
+                                    color = AccentAmber,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
+                } else {
+                    Text("No description available for this term.", color = TextMuted, fontSize = 13.sp)
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLookupDialog = false; onOpenGlossary() }) {
-                    Text("Full Glossary", color = AccentAmber)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            selectedTermEntry = null
+                            onOpenGlossary()
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open Glossary", color = TextPrimary, fontSize = 12.5.sp)
+                    }
+                    Button(
+                        onClick = { selectedTermEntry = null },
+                        modifier = Modifier.weight(0.7f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
+                    ) {
+                        Text("Close", fontWeight = FontWeight.Bold)
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLookupDialog = false }) { Text("Close", color = TextSecondary) }
             }
-        )
+        }
     }
 
     // Typography & Theme Customization Sheet
@@ -705,7 +812,6 @@ fun ReaderScreen(
             ) {
                 Text("Reader Display", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
 
-                // Theme Chips
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -732,48 +838,15 @@ fun ReaderScreen(
                     }
                 }
 
-                ReaderSliderRow(
-                    label = "Font Size",
-                    valueText = "${state.readerFontSizeSp.roundToInt()}sp",
-                    value = state.readerFontSizeSp,
-                    range = 13f..28f,
-                    onValueChange = onFontSizeChange
-                )
-                ReaderSliderRow(
-                    label = "Line Spacing",
-                    valueText = String.format("%.2fx", state.readerLineSpacing),
-                    value = state.readerLineSpacing,
-                    range = 1.2f..2.0f,
-                    onValueChange = onLineSpacingChange
-                )
-                ReaderSliderRow(
-                    label = "Side Margin",
-                    valueText = "${state.readerMarginDp}dp",
-                    value = state.readerMarginDp.toFloat(),
-                    range = 10f..40f,
-                    onValueChange = { onMarginChange(it.roundToInt()) }
-                )
-                ReaderSliderRow(
-                    label = "Gap",
-                    valueText = "${state.readerParagraphGapDp}dp",
-                    value = state.readerParagraphGapDp.toFloat(),
-                    range = 6f..26f,
-                    onValueChange = { onParagraphGapChange(it.roundToInt()) }
-                )
-                ReaderSliderRow(
-                    label = "Extra Dim",
-                    valueText = "${(state.readerExtraDim * 100).roundToInt()}%",
-                    value = state.readerExtraDim,
-                    range = 0f..0.7f,
-                    onValueChange = onExtraDimChange
-                )
+                ReaderSliderRow("Font Size", "${state.readerFontSizeSp.roundToInt()}sp", state.readerFontSizeSp, 13f..28f, onFontSizeChange)
+                ReaderSliderRow("Line Spacing", String.format("%.2fx", state.readerLineSpacing), state.readerLineSpacing, 1.2f..2.0f, onLineSpacingChange)
+                ReaderSliderRow("Side Margin", "${state.readerMarginDp}dp", state.readerMarginDp.toFloat(), 10f..40f) { onMarginChange(it.roundToInt()) }
+                ReaderSliderRow("Gap", "${state.readerParagraphGapDp}dp", state.readerParagraphGapDp.toFloat(), 6f..26f) { onParagraphGapChange(it.roundToInt()) }
+                ReaderSliderRow("Extra Dim", "${(state.readerExtraDim * 100).roundToInt()}%", state.readerExtraDim, 0f..0.7f, onExtraDimChange)
 
                 HorizontalDivider(color = GlassStroke)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = !state.readerUseSerif,
                         onClick = { onUseSerifChange(false) },

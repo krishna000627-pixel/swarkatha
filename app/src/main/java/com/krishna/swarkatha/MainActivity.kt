@@ -61,6 +61,7 @@ sealed interface AppRoute {
     data object SettingsPlayback : AppRoute
     data object SettingsSystem : AppRoute
     data object SettingsCrashLog : AppRoute
+    data object About : AppRoute
 }
 
 class MainActivity : ComponentActivity() {
@@ -188,7 +189,7 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) vm.restoreBackup(uri)
                 }
 
-                val showMiniPlayer = (currentRoute is AppRoute.Home || currentRoute is AppRoute.Novel) && state.currentChapter != null
+                val showMiniPlayer = !state.readerModeEnabled && (currentRoute is AppRoute.Home || currentRoute is AppRoute.Novel) && state.currentChapter != null
 
                 Box(
                     modifier = Modifier
@@ -221,7 +222,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onDeleteAlbum = { vm.deleteAlbum(it.id) },
                                 onResumePlayer = {
-                                    if (state.currentChapter != null) navigate(AppRoute.Player)
+                                    if (state.currentChapter != null) {
+                                        navigate(if (state.readerModeEnabled) AppRoute.Reader else AppRoute.Player)
+                                    }
                                 }
                             )
 
@@ -231,8 +234,13 @@ class MainActivity : ComponentActivity() {
                                 onBack = { pop() },
                                 onSearchChange = { vm.updateSearch(it) },
                                 onSelectChapter = { ch ->
-                                    vm.selectChapter(ch.id, startPlaying = true)
-                                    navigate(AppRoute.Player)
+                                    if (state.readerModeEnabled) {
+                                        vm.selectChapter(ch.id, startPlaying = false)
+                                        navigate(AppRoute.Reader)
+                                    } else {
+                                        vm.selectChapter(ch.id, startPlaying = true)
+                                        navigate(AppRoute.Player)
+                                    }
                                 },
                                 onMarkChapterCompleted = { vm.markChapterCompleted(it.id) },
                                 onResetChapterProgress = { vm.resetChapterProgress(it.id) },
@@ -244,7 +252,9 @@ class MainActivity : ComponentActivity() {
                                 onOpenDetails = { navigate(AppRoute.NovelDetails) },
                                 onUpdateAlbumZip = { updatePackLauncher.launch(arrayOf("application/zip", "*/*")) },
                                 onResumeClick = {
-                                    if (state.currentChapter != null) navigate(AppRoute.Player)
+                                    if (state.currentChapter != null) {
+                                        navigate(if (state.readerModeEnabled) AppRoute.Reader else AppRoute.Player)
+                                    }
                                 }
                             )
 
@@ -258,7 +268,6 @@ class MainActivity : ComponentActivity() {
                                 onNextChapter = { vm.nextChapter() },
                                 onSelectChapter = { vm.selectChapter(it.id, startPlaying = true) },
                                 onSeekLine = { vm.seekToLine(it) },
-                                onOpenReader = { navigate(AppRoute.Reader) },
                                 onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
                                 onOpenSettings = { navigate(AppRoute.Settings) },
                                 onCycleSpeed = { vm.cycleGlobalSpeed() },
@@ -274,10 +283,17 @@ class MainActivity : ComponentActivity() {
                             AppRoute.Reader -> ReaderScreen(
                                 state = state,
                                 onBack = { pop() },
-                                onTogglePlay = { vm.togglePlayPause() },
-                                onSeekLine = { idx, play -> vm.seekToLine(idx, autoPlay = play) },
-                                onPrevChapter = { vm.prevChapter() },
-                                onNextChapter = { vm.nextChapter() },
+                                onSeekLine = { idx -> vm.updateReadingLineOnly(idx) },
+                                onPrevChapter = {
+                                    val idx = state.chapters.indexOfFirst { it.id == state.currentChapterId }
+                                    if (idx > 0) vm.selectChapter(state.chapters[idx - 1].id, startPlaying = false)
+                                },
+                                onNextChapter = {
+                                    val idx = state.chapters.indexOfFirst { it.id == state.currentChapterId }
+                                    if (idx >= 0 && idx < state.chapters.lastIndex) {
+                                        vm.selectChapter(state.chapters[idx + 1].id, startPlaying = false)
+                                    }
+                                },
                                 onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
                                 onThemeChange = { vm.setReaderTheme(it) },
                                 onFontSizeChange = { vm.setReaderFontSizeSp(it) },
@@ -314,7 +330,7 @@ class MainActivity : ComponentActivity() {
                                 onFindTermMatchesAsync = { q, a, cb -> vm.findTermMatchesAsync(q, a, cb) },
                                 onJumpToMatch = { chId, lineIdx ->
                                     vm.jumpToMatch(chId, lineIdx, startPlaying = false)
-                                    navigate(AppRoute.Player)
+                                    navigate(if (state.readerModeEnabled) AppRoute.Reader else AppRoute.Player)
                                 },
                                 onAddChaptersClick = {
                                     addFilesToAlbumLauncher.launch(arrayOf("*/*"))
@@ -345,11 +361,13 @@ class MainActivity : ComponentActivity() {
                             AppRoute.Settings -> SettingsHubScreen(
                                 state = state,
                                 onBack = { pop() },
+                                onReaderModeChange = { vm.setReaderModeEnabled(it) },
                                 onOpenVoices = { navigate(AppRoute.SettingsVoices) },
                                 onOpenAudio = { navigate(AppRoute.SettingsAudio) },
                                 onOpenPlayback = { navigate(AppRoute.SettingsPlayback) },
                                 onOpenSystem = { navigate(AppRoute.SettingsSystem) },
-                                onOpenCrashLog = { navigate(AppRoute.SettingsCrashLog) }
+                                onOpenCrashLog = { navigate(AppRoute.SettingsCrashLog) },
+                                onOpenAbout = { navigate(AppRoute.About) }
                             )
 
                             AppRoute.SettingsVoices -> SettingsVoicesScreen(
@@ -412,6 +430,12 @@ class MainActivity : ComponentActivity() {
                                 onBack = { pop() },
                                 onClearCrashLog = { vm.clearCrashLog() },
                                 onCopyToast = { vm.showToast(it) }
+                            )
+
+                            AppRoute.About -> AboutScreen(
+                                versionName = "23.0.0",
+                                onBack = { pop() },
+                                onToast = { vm.showToast(it) }
                             )
                         }
                     }

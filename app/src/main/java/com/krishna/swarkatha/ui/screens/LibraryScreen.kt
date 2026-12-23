@@ -89,10 +89,10 @@ fun HomeScreen(
 
     val greeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-            in 5..11 -> "Good morning"
-            in 12..16 -> "Good afternoon"
-            in 17..21 -> "Good evening"
-            else -> "Late night"
+            in 5..11 -> "Good morning, Krishna"
+            in 12..16 -> "Good afternoon, Krishna"
+            in 17..21 -> "Good evening, Krishna"
+            else -> "Late night, Krishna"
         }
     }
 
@@ -219,7 +219,9 @@ fun HomeScreen(
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        if (state.isPlaying) {
+                                        if (state.readerModeEnabled) {
+                                            Icon(Icons.Rounded.AutoStories, contentDescription = "Read", tint = Color.White, modifier = Modifier.size(20.dp))
+                                        } else if (state.isPlaying) {
                                             PlayingBars(color = Color.White, maxHeight = 14.dp, barWidth = 2.5.dp, isPlaying = true)
                                         } else {
                                             Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = Color.White, modifier = Modifier.size(22.dp))
@@ -695,32 +697,38 @@ fun NovelScreen(
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = CardElevated,
-                                    border = BorderStroke(0.75.dp, GlassStroke),
-                                    modifier = Modifier.size(40.dp).clickable { onOpenReader() }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Rounded.AutoStories,
-                                            contentDescription = "Reader Mode",
-                                            tint = AccentAmber,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                if (!state.readerModeEnabled) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = CardElevated,
+                                        border = BorderStroke(0.75.dp, GlassStroke),
+                                        modifier = Modifier.size(40.dp).clickable { onOpenReader() }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Rounded.AutoStories,
+                                                contentDescription = "Read Chapter",
+                                                tint = AccentAmber,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 Button(
-                                    onClick = onResumeClick,
+                                    onClick = if (state.readerModeEnabled) onOpenReader else onResumeClick,
                                     shape = CircleShape,
                                     contentPadding = PaddingValues(0.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White),
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
-                                        if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = "Play",
-                                        modifier = Modifier.size(26.dp)
+                                        when {
+                                            state.readerModeEnabled -> Icons.Rounded.AutoStories
+                                            state.isPlaying -> Icons.Rounded.Pause
+                                            else -> Icons.Rounded.PlayArrow
+                                        },
+                                        contentDescription = if (state.readerModeEnabled) "Read" else "Play",
+                                        modifier = Modifier.size(25.dp)
                                     )
                                 }
                             }

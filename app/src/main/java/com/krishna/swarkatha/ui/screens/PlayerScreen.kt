@@ -69,7 +69,6 @@ fun PlayerScreen(
     onNextChapter: () -> Unit,
     onSelectChapter: (Chapter) -> Unit,
     onSeekLine: (Int) -> Unit,
-    onOpenReader: () -> Unit,
     onOpenGlossary: () -> Unit,
     onOpenSettings: () -> Unit,
     onCycleSpeed: () -> Unit,
@@ -253,14 +252,6 @@ fun PlayerScreen(
                         fontWeight = FontWeight.Medium
                     )
                 }
-                IconButton(onClick = onOpenReader) {
-                    Icon(
-                        Icons.Rounded.AutoStories,
-                        contentDescription = "Reader Mode",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
                 Box {
                     IconButton(onClick = { showOverflowMenu = true }) {
                         Icon(
@@ -275,11 +266,6 @@ fun PlayerScreen(
                         onDismissRequest = { showOverflowMenu = false },
                         modifier = Modifier.background(CardElevated)
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Reader Mode", color = TextPrimary) },
-                            leadingIcon = { Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp)) },
-                            onClick = { showOverflowMenu = false; onOpenReader() }
-                        )
                         if (!state.hideGlossaryForAlbum) {
                             DropdownMenuItem(
                                 text = { Text("Glossary", color = TextPrimary) },

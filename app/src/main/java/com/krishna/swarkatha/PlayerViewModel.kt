@@ -19,6 +19,7 @@ import androidx.lifecycle.viewModelScope
 import com.krishna.swarkatha.audio.BgmSfxEngine
 import com.krishna.swarkatha.audio.MultiVoiceTtsEngine
 import com.krishna.swarkatha.audio.PlaybackNotificationService
+import com.krishna.swarkatha.audio.PlaybackRuntime
 import com.krishna.swarkatha.data.AlbumPack
 import com.krishna.swarkatha.data.CastVoiceConfig
 import com.krishna.swarkatha.data.Chapter
@@ -57,12 +58,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val repo = ManifestRepository(application)
     private val prefs = PrefsStore(application)
-    private val bgmSfx = BgmSfxEngine()
+    private val bgmSfx = PlaybackRuntime.ensureBgmSfx()
     private val powerManager = application.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private var wakeLock: PowerManager.WakeLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var pausedByAudioFocus = false
+    private var ttsRetryCount = 0
 
     private val preloadDir: File = File(application.cacheDir, "tts_preload").apply { mkdirs() }
     private var activeUtteranceId: String? = null
@@ -120,17 +121,38 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private val ttsEngine = MultiVoiceTtsEngine(
-        context = application,
-        onReady = { voices, statusMsg -> handleTtsReady(voices, statusMsg) },
-        onUtteranceDone = { uttId -> handleUtteranceDone(uttId) },
-        onSynthDone = { uttId, file -> handleSynthDone(uttId, file) },
-        onError = { msg -> _state.update { it.copy(ttsStatusText = msg, isPlaying = false) } }
-    )
+    private lateinit var ttsEngine: MultiVoiceTtsEngine
 
     private val mediaReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             handleMediaAction(intent?.action)
+        }
+    }
+
+    private fun handleTtsError(msg: String) {
+        val st = _state.value
+        if (st.isPlaying && ttsRetryCount < 2) {
+            ttsRetryCount++
+            val retryEpoch = playbackEpoch
+            _state.update { it.copy(ttsStatusText = "Retrying TTS ($ttsRetryCount/2)...") }
+            PlaybackRuntime.scope.launch {
+                delay(450L)
+                if (_state.value.isPlaying && retryEpoch == playbackEpoch) {
+                    if (ttsRetryCount >= 2) {
+                        ttsEngine = PlaybackRuntime.reinitTtsEngine(getApplication())
+                        // Wait briefly for engine rebind callback
+                        delay(600L)
+                    }
+                    if (_state.value.isPlaying && retryEpoch == playbackEpoch) {
+                        speakCurrentLine()
+                    }
+                }
+            }
+        } else {
+            ttsRetryCount = 0
+            PlaybackRuntime.isPlaying = false
+            _state.update { it.copy(ttsStatusText = msg, isPlaying = false) }
+            syncNotification()
         }
     }
 
@@ -171,7 +193,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         CrashLog.install(application)
         bgmSfx.configure(prefs.bgmEnabled, prefs.bgmVolume, prefs.sfxEnabled)
         PlaybackNotificationService.onActionListener = { action ->
-            viewModelScope.launch(Dispatchers.Main.immediate) { handleMediaAction(action) }
+            PlaybackRuntime.scope.launch(Dispatchers.Main.immediate) { handleMediaAction(action) }
         }
         val filter = IntentFilter().apply {
             addAction(PlaybackNotificationService.ACTION_TOGGLE_PLAY)
@@ -211,6 +233,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             hideEmptyGlossaryCategories = prefs.hideEmptyGlossaryCategories,
             scriptTapLookupEnabled = prefs.scriptTapLookupEnabled,
             scriptFontSizeSp = prefs.scriptFontSizeSp,
+            readerModeEnabled = prefs.readerModeEnabled,
             readerTheme = prefs.readerTheme,
             readerFontSizeSp = prefs.readerFontSizeSp,
             readerLineSpacing = prefs.readerLineSpacing,
@@ -230,6 +253,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             castConfigs = cast,
             lastCrashLog = CrashLog.read(application)
         )
+
+        PlaybackRuntime.onReadyListener = { voices, statusMsg -> handleTtsReady(voices, statusMsg) }
+        PlaybackRuntime.onUtteranceDoneListener = { uttId -> handleUtteranceDone(uttId) }
+        PlaybackRuntime.onSynthDoneListener = { uttId, file -> handleSynthDone(uttId, file) }
+        PlaybackRuntime.onErrorListener = { msg -> handleTtsError(msg) }
+        ttsEngine = PlaybackRuntime.ensureTtsEngine(application)
 
         viewModelScope.launch(Dispatchers.IO) {
             val albums = repo.loadAlbums()
@@ -305,14 +334,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun acquireWakeLock() {
-        if (!_state.value.wakeLockEnabled) return
-        if (wakeLock?.isHeld == true) return
-        runCatching {
-            wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SwarKatha::PreloadWakeLock").apply {
-                setReferenceCounted(false)
-                acquire(60 * 60 * 1000L)
-            }
-        }
+        PlaybackRuntime.acquireWakeLock(getApplication(), _state.value.wakeLockEnabled)
     }
 
     private fun loadChaptersCached(albumId: String, forceReload: Boolean = false): List<Chapter> {
@@ -352,9 +374,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun releaseWakeLock() {
-        runCatching {
-            if (wakeLock?.isHeld == true) wakeLock?.release()
-        }
+        PlaybackRuntime.releaseWakeLock()
     }
 
     private fun lineCacheKey(chapterId: String, lineIndex: Int): String = "${chapterId}__${lineIndex}"
@@ -625,7 +645,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (_state.value.repeatLineEnabled) speakCurrentLine()
             else advanceLine(autoNextChapter = allowNextChapter, stopOnEndOfChapter = st.sleepTimerEndOfChapter)
         } else {
-            linePauseJob = viewModelScope.launch {
+            linePauseJob = PlaybackRuntime.scope.launch {
                 delay(pauseMs)
                 if (_state.value.isPlaying && expectedEpoch == playbackEpoch) {
                     if (_state.value.repeatLineEnabled) speakCurrentLine()
@@ -715,6 +735,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun handleUtteranceDone(utteranceId: String) {
         if (utteranceId.startsWith("demo_") || utteranceId != activeUtteranceId || !_state.value.isPlaying) return
+        ttsRetryCount = 0
         scheduleAutoAdvance()
     }
 
@@ -1041,10 +1062,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun play() {
         if (_state.value.currentChapter == null) return
         pausedByAudioFocus = false
+        ttsRetryCount = 0
         playbackEpoch++
         requestAudioFocus()
+        PlaybackRuntime.isPlaying = true
         _state.update { it.copy(isPlaying = true) }
         acquireWakeLock()
+        syncNotification()
         speakCurrentLine()
     }
 
@@ -1055,12 +1079,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun pauseInternal(abandonFocus: Boolean) {
         playbackEpoch++
+        ttsRetryCount = 0
         persistPlaybackPositionNow()
         linePauseJob?.cancel()
         activeUtteranceId = null
         releaseVoicePlayer()
         ttsEngine.stopLive()
         bgmSfx.pauseBgm()
+        PlaybackRuntime.isPlaying = false
         _state.update { it.copy(isPlaying = false) }
         releaseWakeLockIfIdle()
         if (abandonFocus) abandonAudioFocus()
@@ -1349,6 +1375,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val next = (_state.value.scriptFontSizeSp + deltaSp).coerceIn(13f, 26f)
         prefs.scriptFontSizeSp = next
         _state.update { it.copy(scriptFontSizeSp = next) }
+    }
+
+    fun setReaderModeEnabled(enabled: Boolean) {
+        prefs.readerModeEnabled = enabled
+        if (enabled && _state.value.isPlaying) {
+            pause()
+        }
+        _state.update { it.copy(readerModeEnabled = enabled) }
+    }
+
+    fun updateReadingLineOnly(index: Int) {
+        val chapter = _state.value.currentChapter ?: return
+        val clamped = index.coerceIn(0, (chapter.lineCount - 1).coerceAtLeast(0))
+        if (clamped == _state.value.currentLineIndex) return
+        prefs.setChapterLine(chapter.id, clamped)
+        val nextProgress = _state.value.chapterProgress + (chapter.id to clamped)
+        val curAlbumId = _state.value.selectedAlbumId
+        val wasDone = chapter.lineCount > 0 && (_state.value.chapterProgress[chapter.id] ?: 0) >= chapter.lineCount - 1
+        val nowDone = chapter.lineCount > 0 && clamped >= chapter.lineCount - 1
+        val pctMap = if (curAlbumId != null && wasDone != nowDone) {
+            val pct = computeAlbumProgressPct(_state.value.chapters, nextProgress)
+            prefs.setAlbumProgressPct(curAlbumId, pct)
+            _state.value.albumProgressPct + (curAlbumId to pct)
+        } else _state.value.albumProgressPct
+        _state.update {
+            it.copy(
+                currentLineIndex = clamped,
+                chapterProgress = nextProgress,
+                albumProgressPct = pctMap
+            )
+        }
     }
 
     fun setReaderTheme(theme: ReaderTheme) {
@@ -1998,6 +2055,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         hideEmptyGlossaryCategories = prefs.hideEmptyGlossaryCategories,
                         scriptTapLookupEnabled = prefs.scriptTapLookupEnabled,
                         scriptFontSizeSp = prefs.scriptFontSizeSp,
+                        readerModeEnabled = prefs.readerModeEnabled,
                         readerTheme = prefs.readerTheme,
                         readerFontSizeSp = prefs.readerFontSizeSp,
                         readerLineSpacing = prefs.readerLineSpacing,
@@ -2092,20 +2150,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         persistPlaybackPositionNow()
-        PlaybackNotificationService.onActionListener = null
-        abandonAudioFocus()
+        val keepAlive = _state.value.isPlaying || PlaybackRuntime.isPlaying
         super.onCleared()
         sleepTimerJob?.cancel()
         loadAlbumJob?.cancel()
-        linePauseJob?.cancel()
         sfxFlashJob?.cancel()
         ruleHitsJob?.cancel()
-        runCatching { getApplication<Application>().unregisterReceiver(mediaReceiver) }
-        runCatching { getApplication<Application>().unregisterReceiver(noisyReceiver) }
-        PlaybackNotificationService.stop(getApplication())
-        releaseVoicePlayer()
-        releaseWakeLock()
-        ttsEngine.release()
-        bgmSfx.release()
+        if (!keepAlive) {
+            PlaybackNotificationService.onActionListener = null
+            PlaybackRuntime.detachListeners()
+            abandonAudioFocus()
+            linePauseJob?.cancel()
+            runCatching { getApplication<Application>().unregisterReceiver(mediaReceiver) }
+            runCatching { getApplication<Application>().unregisterReceiver(noisyReceiver) }
+            PlaybackNotificationService.stop(getApplication())
+            releaseVoicePlayer()
+            PlaybackRuntime.releaseIfIdle()
+        }
     }
 }
