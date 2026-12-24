@@ -21,6 +21,7 @@ import com.krishna.swarkatha.audio.MultiVoiceTtsEngine
 import com.krishna.swarkatha.audio.PlaybackNotificationService
 import com.krishna.swarkatha.audio.PlaybackRuntime
 import com.krishna.swarkatha.data.AlbumPack
+import com.krishna.swarkatha.data.AppTheme
 import com.krishna.swarkatha.data.CastVoiceConfig
 import com.krishna.swarkatha.data.Chapter
 import com.krishna.swarkatha.data.ChapterSortOrder
@@ -33,6 +34,7 @@ import com.krishna.swarkatha.data.GlossarySortOrder
 import com.krishna.swarkatha.data.HomeSortOrder
 import com.krishna.swarkatha.data.ManifestRepository
 import com.krishna.swarkatha.data.ManifestTools
+import com.krishna.swarkatha.data.PendingZipImport
 import com.krishna.swarkatha.data.PlayerUiState
 import com.krishna.swarkatha.data.PrefsStore
 import com.krishna.swarkatha.data.ReaderTheme
@@ -76,6 +78,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile private var activeSynthEpoch: Long = 0L
     @Volatile private var playbackEpoch: Long = 0L
     @Volatile private var cacheEpoch: Long = 0L
+    @Volatile private var albumLoadEpoch: Long = 0L
     private val MAX_PRELOAD_CHAPTERS = 2
     private var sleepTimerJob: Job? = null
     private var loadAlbumJob: Job? = null
@@ -232,6 +235,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             spoilerSafeGlossary = prefs.spoilerSafeGlossary,
             hideEmptyGlossaryCategories = prefs.hideEmptyGlossaryCategories,
             scriptTapLookupEnabled = prefs.scriptTapLookupEnabled,
+            appTheme = prefs.appTheme,
             scriptFontSizeSp = prefs.scriptFontSizeSp,
             readerModeEnabled = prefs.readerModeEnabled,
             readerTheme = prefs.readerTheme,
@@ -266,16 +270,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         PlaybackRuntime.onErrorListener = { msg -> handleTtsError(msg) }
         ttsEngine = PlaybackRuntime.ensureTtsEngine(application)
 
+        val initEpoch = ++albumLoadEpoch
         viewModelScope.launch(Dispatchers.IO) {
             val albums = repo.loadAlbums()
             val pctMap = buildInitialAlbumPctMap(albums).toMutableMap()
             val initialAlbum = albums.firstOrNull { it.id == prefs.lastAlbumId }
                 ?: albums.firstOrNull { it.id == prefs.lastChapterId?.substringBefore("__") }
                 ?: albums.firstOrNull()
-            _state.update { it.copy(albums = albums, albumProgressPct = pctMap, selectedAlbumId = initialAlbum?.id) }
+            if (initEpoch != albumLoadEpoch) return@launch
+            _state.update {
+                it.copy(
+                    albums = albums,
+                    albumProgressPct = pctMap,
+                    selectedAlbumId = initialAlbum?.id,
+                    isLoadingAlbums = false,
+                    isLoadingChapters = initialAlbum != null
+                )
+            }
             if (initialAlbum != null) {
                 val chapters = loadChaptersCached(initialAlbum.id)
                 val entries = repo.loadGlossaryEntries(initialAlbum.id)
+                if (initEpoch != albumLoadEpoch) return@launch
                 rebuildPronOverrideCache(entries)
                 // Strictly per-novel: never auto-inject Divya Amar defaults onto other novels!
                 val albumRules = repo.loadAlbumRules(initialAlbum.id) ?: emptyList()
@@ -290,6 +305,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val startChId = resolveSavedChapterId(initialAlbum.id, chapters)
                 val startLine = startChId?.let { progress[it] } ?: 0
                 val startBgm = chapters.firstOrNull { it.id == startChId }?.dominantBgm ?: "calm"
+                if (initEpoch != albumLoadEpoch) return@launch
                 _state.update {
                     it.copy(
                         albums = albums,
@@ -305,7 +321,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         hideGlossaryForAlbum = hidden,
                         pinnedGlossaryIds = pinned,
                         useCustomVoiceProfile = useCustom,
-                        castConfigs = albumCast
+                        castConfigs = albumCast,
+                        isLoadingChapters = false
                     )
                 }
                 refreshRuleHitsAsync(albumRules)
@@ -752,13 +769,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         prefs.lastAlbumId = album.id
         loadAlbumJob?.cancel()
         ruleHitsJob?.cancel()
+        sfxFlashJob?.cancel()
+        releaseVoicePlayer()
+        bgmSfx.clearAudio()
         cachedPronOverrides = emptyList()
+        val myEpoch = ++albumLoadEpoch
 
         val (useCustom, albumCast) = loadCastForAlbum(album.id)
         val hidden = prefs.isGlossaryHiddenForAlbum(album.id)
         val pinned = prefs.getPinnedGlossaryIds(album.id)
 
-        // Immediately clear previous novel's glossary/rules so zero terms ever leak or flash across novels!
         val cached = synchronized(chaptersCache) { chaptersCache[album.id] }
         if (cached != null) {
             val progress = cached.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
@@ -775,6 +795,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     currentChapterId = resumeChId,
                     currentLineIndex = resumeLine,
                     activeBgm = resumeCh?.lines?.getOrNull(resumeLine)?.bgm ?: resumeCh?.dominantBgm ?: "calm",
+                    activeSfxCues = emptyList(),
+                    searchQuery = "",
                     chapterProgress = progress,
                     albumProgressPct = it.albumProgressPct + (album.id to pct),
                     glossaryEntries = emptyList(),
@@ -784,13 +806,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     pinnedGlossaryIds = pinned,
                     useCustomVoiceProfile = useCustom,
                     castConfigs = albumCast,
-                    auditReport = null
+                    auditReport = null,
+                    isLoadingChapters = false
                 )
             }
-            viewModelScope.launch(Dispatchers.IO) {
+            loadAlbumJob = viewModelScope.launch(Dispatchers.IO) {
                 val entries = repo.loadGlossaryEntries(album.id)
-                rebuildPronOverrideCache(entries)
                 val albumRules = repo.loadAlbumRules(album.id) ?: emptyList()
+                if (myEpoch != albumLoadEpoch || _state.value.selectedAlbumId != album.id) return@launch
+                rebuildPronOverrideCache(entries)
                 bgmSfx.loadAlbumAudio(album.bgmDirPath, album.sfxDirPath)
                 _state.update { it.copy(glossaryEntries = entries, glossaryRules = albumRules) }
                 refreshRuleHitsAsync(albumRules)
@@ -799,10 +823,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        // Atomic clear: NEVER show previous novel's chapters, audio mood, progress, or search while loading new novel!
         _state.update {
             it.copy(
                 selectedAlbumId = album.id,
-                isImporting = true,
+                isImporting = false,
+                isLoadingChapters = true,
+                chapters = emptyList(),
+                currentChapterId = null,
+                currentLineIndex = 0,
+                activeBgm = "calm",
+                activeSfxCues = emptyList(),
+                searchQuery = "",
+                chapterProgress = emptyMap(),
                 glossaryEntries = emptyList(),
                 glossaryRules = emptyList(),
                 glossaryRuleHits = emptyMap(),
@@ -816,8 +849,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         loadAlbumJob = viewModelScope.launch(Dispatchers.IO) {
             val chapters = loadChaptersCached(album.id)
             val entries = repo.loadGlossaryEntries(album.id)
-            rebuildPronOverrideCache(entries)
             val albumRules = repo.loadAlbumRules(album.id) ?: emptyList()
+            if (myEpoch != albumLoadEpoch || _state.value.selectedAlbumId != album.id) return@launch
+            rebuildPronOverrideCache(entries)
             bgmSfx.loadAlbumAudio(album.bgmDirPath, album.sfxDirPath)
             val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
             val pct = computeAlbumProgressPct(chapters, progress)
@@ -826,9 +860,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val resumeLine = resumeChId?.let { progress[it] } ?: 0
             val resumeCh = chapters.firstOrNull { it.id == resumeChId }
             if (resumeChId != null) prefs.setLastChapterForAlbum(album.id, resumeChId)
+            if (myEpoch != albumLoadEpoch || _state.value.selectedAlbumId != album.id) return@launch
             _state.update {
                 it.copy(
-                    isImporting = false,
+                    isLoadingChapters = false,
                     selectedAlbumId = album.id,
                     chapters = chapters,
                     currentChapterId = resumeChId,
@@ -942,51 +977,114 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val targetId = if (intoCurrentAlbum) _state.value.selectedAlbumId else null
         _state.update { it.copy(isImporting = true, errorMessage = null) }
         viewModelScope.launch(Dispatchers.IO) {
+            if (!intoCurrentAlbum && uris.size == 1) {
+                val first = uris.first()
+                val name = repo.getDisplayName(first).orEmpty()
+                if (name.endsWith(".zip", ignoreCase = true)) {
+                    val staged = repo.stageZipForInspection(first)
+                    if (staged != null) {
+                        val (stagedFile, displayName) = staged
+                        val match = repo.findMatchingAlbumForZip(stagedFile, displayName)
+                        if (match != null) {
+                            _state.update {
+                                it.copy(
+                                    isImporting = false,
+                                    pendingZipImport = PendingZipImport(
+                                        stagedZipPath = stagedFile.absolutePath,
+                                        zipDisplayName = displayName,
+                                        candidate = match
+                                    )
+                                )
+                            }
+                            return@launch
+                        }
+                        val summary = repo.importStagedZip(stagedFile, displayName, targetAlbumId = null, forceUniqueFolder = false)
+                        applyImportSummary(summary)
+                        return@launch
+                    }
+                }
+            }
             val summary = repo.importPackUris(uris, targetAlbumId = targetId)
-            val albums = repo.loadAlbums()
-            val activeAlbum = summary?.album ?: albums.firstOrNull()
-            val chapters = activeAlbum?.let { loadChaptersCached(it.id, forceReload = true) }.orEmpty()
-            val entries = activeAlbum?.let { repo.loadGlossaryEntries(it.id) }.orEmpty()
-            rebuildPronOverrideCache(entries)
-            val albumRules = activeAlbum?.let { repo.loadAlbumRules(it.id) } ?: emptyList()
-            val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
-            val (useCustom, albumCast) = loadCastForAlbum(activeAlbum?.id)
-            val hidden = activeAlbum?.let { prefs.isGlossaryHiddenForAlbum(it.id) } ?: false
-            val pinned = activeAlbum?.let { prefs.getPinnedGlossaryIds(it.id) } ?: emptySet()
-            val pctMap = buildInitialAlbumPctMap(albums).toMutableMap()
-            if (activeAlbum != null) {
-                val pct = computeAlbumProgressPct(chapters, progress)
-                prefs.setAlbumProgressPct(activeAlbum.id, pct)
-                pctMap[activeAlbum.id] = pct
-                bgmSfx.loadAlbumAudio(activeAlbum.bgmDirPath, activeAlbum.sfxDirPath)
-            }
-            val startChId = activeAlbum?.let { resolveSavedChapterId(it.id, chapters) } ?: chapters.firstOrNull()?.id
-            _state.update {
-                it.copy(
-                    isImporting = false,
-                    albums = albums,
-                    albumProgressPct = pctMap.toMap(),
-                    selectedAlbumId = activeAlbum?.id,
-                    chapters = chapters,
-                    currentChapterId = startChId,
-                    currentLineIndex = startChId?.let { cid -> progress[cid] } ?: 0,
-                    activeBgm = chapters.firstOrNull { it.id == startChId }?.dominantBgm ?: "calm",
-                    chapterProgress = progress,
-                    glossaryEntries = entries,
-                    glossaryRules = albumRules,
-                    glossaryRuleHits = emptyMap(),
-                    hideGlossaryForAlbum = hidden,
-                    pinnedGlossaryIds = pinned,
-                    useCustomVoiceProfile = useCustom,
-                    castConfigs = albumCast,
-                    auditReport = null,
-                    lastImportSummary = summary,
-                    errorMessage = if (summary == null) "Could not read pack. Use a .zip or ch_XXX.json files." else null
-                )
-            }
-            refreshRuleHitsAsync(albumRules)
-            if (_state.value.preloadEnabled) pumpPreloadQueue()
+            applyImportSummary(summary)
         }
+    }
+
+    fun resolvePendingZipImport(mergeIntoExisting: Boolean) {
+        val pending = _state.value.pendingZipImport ?: return
+        _state.update { it.copy(pendingZipImport = null, isImporting = true, errorMessage = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val stagedFile = File(pending.stagedZipPath)
+            val summary = if (stagedFile.exists()) {
+                repo.importStagedZip(
+                    stagedZip = stagedFile,
+                    zipDisplayName = pending.zipDisplayName,
+                    targetAlbumId = if (mergeIntoExisting) pending.candidate.album.id else null,
+                    forceUniqueFolder = !mergeIntoExisting
+                )
+            } else null
+            applyImportSummary(summary)
+        }
+    }
+
+    fun cancelPendingZipImport() {
+        val pending = _state.value.pendingZipImport ?: return
+        _state.update { it.copy(pendingZipImport = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { File(pending.stagedZipPath).delete() }
+        }
+    }
+
+    private suspend fun applyImportSummary(summary: com.krishna.swarkatha.data.ImportSummary?) {
+        val albums = repo.loadAlbums()
+        val activeAlbum = summary?.album ?: albums.firstOrNull()
+        val chapters = activeAlbum?.let { loadChaptersCached(it.id, forceReload = true) }.orEmpty()
+        val entries = activeAlbum?.let { repo.loadGlossaryEntries(it.id) }.orEmpty()
+        rebuildPronOverrideCache(entries)
+        val albumRules = activeAlbum?.let { repo.loadAlbumRules(it.id) } ?: emptyList()
+        val progress = chapters.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
+        val (useCustom, albumCast) = loadCastForAlbum(activeAlbum?.id)
+        val hidden = activeAlbum?.let { prefs.isGlossaryHiddenForAlbum(it.id) } ?: false
+        val pinned = activeAlbum?.let { prefs.getPinnedGlossaryIds(it.id) } ?: emptySet()
+        val pctMap = buildInitialAlbumPctMap(albums).toMutableMap()
+        if (activeAlbum != null) {
+            val pct = computeAlbumProgressPct(chapters, progress)
+            prefs.setAlbumProgressPct(activeAlbum.id, pct)
+            pctMap[activeAlbum.id] = pct
+            bgmSfx.loadAlbumAudio(activeAlbum.bgmDirPath, activeAlbum.sfxDirPath)
+        }
+        val startChId = activeAlbum?.let { resolveSavedChapterId(it.id, chapters) } ?: chapters.firstOrNull()?.id
+        _state.update {
+            it.copy(
+                isImporting = false,
+                isLoadingAlbums = false,
+                isLoadingChapters = false,
+                albums = albums,
+                albumProgressPct = pctMap.toMap(),
+                selectedAlbumId = activeAlbum?.id,
+                chapters = chapters,
+                currentChapterId = startChId,
+                currentLineIndex = startChId?.let { cid -> progress[cid] } ?: 0,
+                activeBgm = chapters.firstOrNull { it.id == startChId }?.dominantBgm ?: "calm",
+                chapterProgress = progress,
+                glossaryEntries = entries,
+                glossaryRules = albumRules,
+                glossaryRuleHits = emptyMap(),
+                hideGlossaryForAlbum = hidden,
+                pinnedGlossaryIds = pinned,
+                useCustomVoiceProfile = useCustom,
+                castConfigs = albumCast,
+                auditReport = null,
+                lastImportSummary = summary,
+                errorMessage = if (summary == null) "Could not read pack. Use a .zip or ch_XXX.json files." else null
+            )
+        }
+        refreshRuleHitsAsync(albumRules)
+        if (_state.value.preloadEnabled) pumpPreloadQueue()
+    }
+
+    fun setAppTheme(theme: AppTheme) {
+        prefs.appTheme = theme
+        _state.update { it.copy(appTheme = theme) }
     }
 
     fun updateAlbumCover(uri: Uri) {
@@ -2092,6 +2190,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         hideEmptyGlossaryCategories = prefs.hideEmptyGlossaryCategories,
                         scriptTapLookupEnabled = prefs.scriptTapLookupEnabled,
                         scriptFontSizeSp = prefs.scriptFontSizeSp,
+                        appTheme = prefs.appTheme,
                         readerModeEnabled = prefs.readerModeEnabled,
                         readerTheme = prefs.readerTheme,
                         readerFontSizeSp = prefs.readerFontSizeSp,

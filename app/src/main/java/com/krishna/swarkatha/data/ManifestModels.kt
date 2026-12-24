@@ -113,6 +113,33 @@ enum class ReaderTheme(
     MINT("Mint", 0xFFE8F1E8, 0xFF1F2D21, 0xFF5D7260, 0xFFDCE8DC, 0x1F1F2D21)
 }
 
+enum class AppTheme(
+    val label: String,
+    val isDark: Boolean,
+    val previewBgHex: Long,
+    val previewAccentHex: Long
+) {
+    MIDNIGHT_VIOLET("Midnight", true, 0xFF000000, 0xFF8B5CF6),
+    OCEAN_DARK("Ocean", true, 0xFF050B14, 0xFF0EA5E9),
+    CRIMSON_NIGHT("Crimson", true, 0xFF0A0608, 0xFFE11D48),
+    EMERALD_DARK("Emerald", true, 0xFF050D0A, 0xFF10B981),
+    WARM_SEPIA("Sepia", false, 0xFFF4ECD8, 0xFFB45309),
+    PAPER_LIGHT("Paper", false, 0xFFF7F7FA, 0xFF4F46E5)
+}
+
+data class ZipMatchCandidate(
+    val album: AlbumPack,
+    val reason: String,
+    val sharedChapters: Int = 0,
+    val sharedGlossaryTerms: Int = 0
+)
+
+data class PendingZipImport(
+    val stagedZipPath: String,
+    val zipDisplayName: String,
+    val candidate: ZipMatchCandidate
+)
+
 data class AuditReport(
     val chaptersScanned: Int = 0,
     val emptySegments: Int = 0,
@@ -193,7 +220,10 @@ data class PlayerUiState(
     val currentChapterId: String? = null,
     val currentLineIndex: Int = 0,
     val isPlaying: Boolean = false,
+    val isLoadingAlbums: Boolean = true,
+    val isLoadingChapters: Boolean = true,
     val isImporting: Boolean = false,
+    val pendingZipImport: PendingZipImport? = null,
     val isTtsReady: Boolean = false,
     val ttsStatusText: String = "Initializing Hindi TTS...",
     val preloadedAhead: Int = 0,
@@ -218,6 +248,7 @@ data class PlayerUiState(
     val repeatLineEnabled: Boolean = false,
     val audioFocusEnabled: Boolean = true,
     val headsetPauseEnabled: Boolean = true,
+    val appTheme: AppTheme = AppTheme.MIDNIGHT_VIOLET,
     val scriptFontSizeSp: Float = 18f,
     val readerModeEnabled: Boolean = false,
     val readerTheme: ReaderTheme = ReaderTheme.SEPIA,

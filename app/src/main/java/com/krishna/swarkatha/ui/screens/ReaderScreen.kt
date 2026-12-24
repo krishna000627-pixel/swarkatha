@@ -408,10 +408,20 @@ fun ReaderScreen(
     ) {
         if (chapter == null) {
             Box(
-                modifier = Modifier.fillMaxSize().clickable { onBack() },
+                modifier = Modifier.fillMaxSize().clickable { if (!state.isLoadingChapters) onBack() },
                 contentAlignment = Alignment.Center
             ) {
-                Text("No chapter selected.", color = mutedColor, fontSize = 15.sp, fontFamily = fontFamily)
+                if (state.isLoadingChapters) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = inkColor, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                        Text("Opening chapter…", color = mutedColor, fontSize = 14.sp, fontFamily = fontFamily)
+                    }
+                } else {
+                    Text("No chapter selected.", color = mutedColor, fontSize = 15.sp, fontFamily = fontFamily)
+                }
             }
         } else {
             LazyColumn(

@@ -113,12 +113,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            DivyaAmarTheme {
+            val state by vm.state.collectAsState()
+            DivyaAmarTheme(appTheme = state.appTheme) {
                 val context = LocalContext.current
                 val haptics = LocalHapticFeedback.current
-                val state by vm.state.collectAsState()
                 val snackbarHostState = remember { SnackbarHostState() }
-                val novelListState = rememberLazyListState()
+                val novelListStates = remember { mutableStateMapOf<String, androidx.compose.foundation.lazy.LazyListState>() }
+                val novelListState = state.selectedAlbumId?.let { id ->
+                    novelListStates.getOrPut(id) { androidx.compose.foundation.lazy.LazyListState() }
+                } ?: rememberLazyListState()
 
                 val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Home) }
                 val currentRoute = backStack.lastOrNull() ?: AppRoute.Home
@@ -435,6 +438,7 @@ class MainActivity : ComponentActivity() {
                             AppRoute.Settings -> SettingsHubScreen(
                                 state = state,
                                 onBack = { pop() },
+                                onAppThemeChange = { vm.setAppTheme(it) },
                                 onReaderModeChange = { vm.setReaderModeEnabled(it) },
                                 onOpenVoices = { navigate(AppRoute.SettingsVoices) },
                                 onOpenAudio = { navigate(AppRoute.SettingsAudio) },
@@ -507,7 +511,7 @@ class MainActivity : ComponentActivity() {
                             )
 
                             AppRoute.About -> AboutScreen(
-                                versionName = "25.0.0",
+                                versionName = "26.0.0",
                                 onBack = { pop() },
                                 onToast = { vm.showToast(it) }
                             )
@@ -670,6 +674,79 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    state.pendingZipImport?.let { pending ->
+                        val cand = pending.candidate
+                        AlertDialog(
+                            onDismissRequest = { vm.cancelPendingZipImport() },
+                            containerColor = DeepSurface,
+                            title = {
+                                Text("Matches Existing Novel?", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        AlbumCoverImage(
+                                            cand.album.coverPath,
+                                            null,
+                                            Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
+                                            maxDimPx = 150
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(cand.album.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                                            Text(
+                                                "${cand.album.chapterCount} existing chapters",
+                                                color = TextMuted,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "\"${pending.zipDisplayName}\" looks like the same novel (${cand.reason}).",
+                                        color = TextSecondary,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp
+                                    )
+                                    Text(
+                                        text = "Merge updates files safely without deleting existing chapters, glossary, or audio.",
+                                        color = TextMuted,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { vm.resolvePendingZipImport(mergeIntoExisting = true) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
+                                        ) {
+                                            Text("Merge into \"${cand.album.title}\"", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { vm.resolvePendingZipImport(mergeIntoExisting = false) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, GlassStroke)
+                                        ) {
+                                            Text("Add as New Novel", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {},
+                            dismissButton = {
+                                TextButton(onClick = { vm.cancelPendingZipImport() }) {
+                                    Text("Cancel", color = TextMuted)
+                                }
+                            }
+                        )
+                    }
+
                     state.lastImportSummary?.let { summary ->
                         AlertDialog(
                             onDismissRequest = { vm.dismissImportSummary() },
@@ -698,8 +775,8 @@ class MainActivity : ComponentActivity() {
                             confirmButton = {
                                 Button(
                                     onClick = { vm.dismissImportSummary() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                                ) { Text("Done", color = Color.Black, fontWeight = FontWeight.Bold) }
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
+                                ) { Text("Done", fontWeight = FontWeight.Bold) }
                             }
                         )
                     }
@@ -711,7 +788,7 @@ class MainActivity : ComponentActivity() {
                             title = { Text("Import Issue", color = MoodBattle, fontWeight = FontWeight.Bold) },
                             text = { Text(err, color = TextPrimary) },
                             confirmButton = {
-                                TextButton(onClick = { vm.dismissImportSummary() }) { Text("OK", color = Color.White) }
+                                TextButton(onClick = { vm.dismissImportSummary() }) { Text("OK", color = AccentAmber) }
                             }
                         )
                     }
@@ -723,7 +800,7 @@ class MainActivity : ComponentActivity() {
                             title = { Text("SwarKatha", color = AccentAmber, fontWeight = FontWeight.Bold) },
                             text = { Text(msg, color = TextPrimary) },
                             confirmButton = {
-                                TextButton(onClick = { vm.clearInfoMessage() }) { Text("OK", color = Color.White) }
+                                TextButton(onClick = { vm.clearInfoMessage() }) { Text("OK", color = AccentAmber) }
                             }
                         )
                     }

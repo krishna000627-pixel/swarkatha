@@ -86,6 +86,7 @@ private fun SettingsPageScaffold(
 fun SettingsHubScreen(
     state: PlayerUiState,
     onBack: () -> Unit,
+    onAppThemeChange: (AppTheme) -> Unit,
     onReaderModeChange: (Boolean) -> Unit,
     onOpenVoices: () -> Unit,
     onOpenAudio: () -> Unit,
@@ -99,6 +100,63 @@ fun SettingsHubScreen(
         subtitle = if (state.readerModeEnabled) "Reader Mode active (No TTS)" else state.ttsStatusText,
         onBack = onBack
     ) {
+        Text("APPEARANCE", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = CardSurface,
+            border = BorderStroke(0.75.dp, GlassStroke),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.Palette, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(19.dp))
+                    Text("App Theme", color = TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(state.appTheme.label, color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppTheme.entries.forEach { t ->
+                        val selected = state.appTheme == t
+                        val bg = Color(t.previewBgHex)
+                        val accent = Color(t.previewAccentHex)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = bg,
+                            border = BorderStroke(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) accent else GlassStroke
+                            ),
+                            modifier = Modifier.clickable { onAppThemeChange(t) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+                                Text(
+                                    text = t.label,
+                                    color = if (t.isDark) Color.White else Color(0xFF1C1C24),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Text("APP MODE", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
         Surface(
             shape = RoundedCornerShape(18.dp),
@@ -235,7 +293,7 @@ fun SettingsHubScreen(
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("About SwarKatha", color = TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Made by Krishna ❤️ • v25.0.0 • GitHub repo", color = AccentAmber, fontSize = 11.5.sp)
+                    Text("Made by Krishna ❤️ • v26.0.0 • GitHub repo", color = AccentAmber, fontSize = 11.5.sp)
                 }
                 Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AccentAmber)
             }

@@ -40,7 +40,7 @@ private const val REPO_URL = "https://github.com/krishna000627-pixel/swarkatha"
 
 @Composable
 fun AboutScreen(
-    versionName: String = "25.0.0",
+    versionName: String = "26.0.0",
     onBack: () -> Unit,
     onToast: (String) -> Unit
 ) {

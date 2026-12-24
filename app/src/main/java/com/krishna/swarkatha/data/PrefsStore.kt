@@ -60,6 +60,14 @@ class PrefsStore(context: Context) {
         get() = prefs.getFloat("script_font_size_sp", 18f).coerceIn(13f, 26f)
         set(value) = prefs.edit().putFloat("script_font_size_sp", value.coerceIn(13f, 26f)).apply()
 
+    // Whole-app theme preference
+    var appTheme: AppTheme
+        get() {
+            val raw = prefs.getString("app_theme", AppTheme.MIDNIGHT_VIOLET.name)
+            return AppTheme.entries.firstOrNull { it.name == raw } ?: AppTheme.MIDNIGHT_VIOLET
+        }
+        set(value) = prefs.edit().putString("app_theme", value.name).apply()
+
     // Reader Mode preferences
     var readerModeEnabled: Boolean
         get() = prefs.getBoolean("reader_mode_enabled", false)

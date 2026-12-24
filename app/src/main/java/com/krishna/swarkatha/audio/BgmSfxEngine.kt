@@ -77,6 +77,16 @@ class BgmSfxEngine {
         if (!bgmEnabled) pauseBgm()
     }
 
+    fun clearAudio() {
+        releaseBgmPlayer()
+        currentMood = null
+        currentTrackPath = null
+        activeBgmGroups = emptyMap()
+        sfxMap.values.forEach { runCatching { soundPool.unload(it) } }
+        sfxMap.clear()
+        loadedSfxDir = null
+    }
+
     fun playBgm(mood: String, forceRotate: Boolean = false) {
         val key = mood.lowercase().trim()
         if (!bgmEnabled) {

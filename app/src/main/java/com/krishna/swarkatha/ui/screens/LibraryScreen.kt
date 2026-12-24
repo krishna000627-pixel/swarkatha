@@ -307,7 +307,22 @@ fun HomeScreen(
                 }
             }
 
-            if (sortedAlbums.isEmpty()) {
+            if (state.isLoadingAlbums) {
+                item(span = { GridItemSpan(2) }) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(color = AccentAmber, strokeWidth = 2.5.dp, modifier = Modifier.size(30.dp))
+                            Text("Loading library…", color = TextSecondary, fontSize = 13.sp)
+                        }
+                    }
+                }
+            } else if (sortedAlbums.isEmpty()) {
                 item(span = { GridItemSpan(2) }) {
                     Surface(
                         shape = RoundedCornerShape(22.dp),
@@ -504,7 +519,7 @@ fun NovelScreen(
 ) {
     val album = state.selectedAlbum
     val scope = rememberCoroutineScope()
-    var moodFilter by remember { mutableStateOf("all") }
+    var moodFilter by remember(state.selectedAlbumId) { mutableStateOf("all") }
     var searchExpanded by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showJumpDialog by remember { mutableStateOf(false) }
@@ -840,7 +855,22 @@ fun NovelScreen(
                 }
             }
 
-            if (filteredWithSnippets.isEmpty()) {
+            if (state.isLoadingChapters) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 42.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(color = AccentAmber, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                            Text("Loading episodes…", color = TextSecondary, fontSize = 13.sp)
+                        }
+                    }
+                }
+            } else if (filteredWithSnippets.isEmpty()) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),

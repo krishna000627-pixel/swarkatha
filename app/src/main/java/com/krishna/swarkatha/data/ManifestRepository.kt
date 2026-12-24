@@ -218,6 +218,252 @@ class ManifestRepository(private val context: Context) {
         return ImportSummary(meta, chAdded, bgmAdded, sfxAdded, coverAdded || meta.coverPath != null, glossaryAdded, chapterNamesAdded)
     }
 
+    fun stageZipForInspection(uri: Uri): Pair<File, String>? {
+        val displayName = queryDisplayName(uri) ?: "Imported_Pack.zip"
+        val stageDir = File(context.cacheDir, "zip_stage").apply { mkdirs() }
+        val stagedFile = File(stageDir, "stage_${System.currentTimeMillis()}.zip")
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                stagedFile.outputStream().use { out -> input.copyTo(out) }
+            } ?: return null
+            if (!stagedFile.exists() || stagedFile.length() == 0L) {
+                stagedFile.delete()
+                return null
+            }
+            stagedFile to displayName
+        }.getOrNull()
+    }
+
+    fun getDisplayName(uri: Uri): String? = queryDisplayName(uri)
+
+    /**
+     * Scans a staged ZIP quickly (header + up to 8 sampled chapter intros + glossary terms)
+     * to detect if it belongs to an already-imported novel without fighting with adding new novels.
+     */
+    fun findMatchingAlbumForZip(stagedZip: File, zipDisplayName: String): ZipMatchCandidate? {
+        val existingAlbums = loadAlbums()
+        if (existingAlbums.isEmpty()) return null
+
+        var zipMetaTitle = ""
+        val zipChapterSamples = linkedMapOf<Int, String>()
+        val zipGlossaryTerms = linkedSetOf<String>()
+        val zipChapterNumbers = linkedSetOf<Int>()
+
+        runCatching {
+            stagedZip.inputStream().use { stream ->
+                ZipInputStream(stream).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        val path = entry.name.replace('\\', '/')
+                        val lowerPath = path.lowercase()
+                        val baseName = sanitizeFileName(path.substringAfterLast('/'))
+                        val lowerBase = baseName.lowercase()
+
+                        if (!entry.isDirectory && baseName.isNotBlank() && !lowerPath.contains("__macosx/")) {
+                            when {
+                                lowerBase == "album.json" -> {
+                                    val raw = zis.readBytes().toString(Charsets.UTF_8)
+                                    val obj = runCatching { JSONObject(raw) }.getOrNull()
+                                    val t = obj?.optString("title", "")?.trim().orEmpty()
+                                    if (t.isNotBlank()) zipMetaTitle = t
+                                }
+                                lowerBase == "glossary.json" || lowerBase == "lore.json" || lowerBase == "terms.json" -> {
+                                    val raw = zis.readBytes().toString(Charsets.UTF_8)
+                                    val entries = runCatching { ManifestTools.parseGlossaryEntriesJson(raw) }.getOrDefault(emptyList())
+                                    entries.take(400).forEach { e ->
+                                        val norm = e.term.trim().lowercase()
+                                        if (norm.length >= 2) zipGlossaryTerms.add(norm)
+                                    }
+                                }
+                                lowerBase.endsWith(".json") && lowerBase !in CHAPTER_NAME_FILES && lowerBase != "tts_rules.json" && lowerBase != "rules.json" -> {
+                                    val chNum = CHAPTER_NUM_REGEX.find(baseName)?.groupValues?.get(1)?.toIntOrNull()
+                                        ?: ANY_NUM_REGEX.find(baseName)?.groupValues?.get(1)?.toIntOrNull()
+                                    if (chNum != null) {
+                                        zipChapterNumbers.add(chNum)
+                                        if (zipChapterSamples.size < 8) {
+                                            val raw = readEntryPrefix(zis, 4096)
+                                            val snippet = extractFirstScriptSnippet(raw)
+                                            if (snippet.length >= 12) {
+                                                zipChapterSamples[chNum] = snippet
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+        }
+
+        val zipStemNorm = normalizeForMatch(zipDisplayName.substringBeforeLast('.'))
+        val zipTitleNorm = normalizeForMatch(zipMetaTitle)
+
+        var bestCandidate: ZipMatchCandidate? = null
+        var bestScore = 0
+
+        for (album in existingAlbums) {
+            val albumDir = File(albumsRoot, album.id)
+            val albumTitleNorm = normalizeForMatch(album.title)
+            val albumIdNorm = normalizeForMatch(album.id)
+
+            var score = 0
+            val reasons = mutableListOf<String>()
+
+            // 1. Exact/strong title match from album.json or filename
+            val titleExact = (zipTitleNorm.isNotEmpty() && (zipTitleNorm == albumTitleNorm || zipTitleNorm == albumIdNorm)) ||
+                (zipStemNorm.isNotEmpty() && (zipStemNorm == albumTitleNorm || zipStemNorm == albumIdNorm))
+            val titlePrefix = !titleExact && albumTitleNorm.length >= 6 &&
+                (zipStemNorm.startsWith(albumTitleNorm) || (zipTitleNorm.isNotEmpty() && zipTitleNorm.startsWith(albumTitleNorm)))
+
+            if (titleExact) {
+                score += 60
+                reasons.add("same title")
+            } else if (titlePrefix) {
+                score += 25
+                reasons.add("similar pack name")
+            }
+
+            // 2. Chapter content fingerprint match (checks first line snippet of shared chapter numbers)
+            var matchedChapters = 0
+            if (zipChapterSamples.isNotEmpty()) {
+                val chDir = File(albumDir, "chapters")
+                if (chDir.exists()) {
+                    val existingFiles = chDir.listFiles()?.filter { it.isFile && it.extension.equals("json", true) }.orEmpty()
+                    val byNum = HashMap<Int, File>()
+                    existingFiles.forEach { f ->
+                        val n = CHAPTER_NUM_REGEX.find(f.name)?.groupValues?.get(1)?.toIntOrNull()
+                            ?: ANY_NUM_REGEX.find(f.name)?.groupValues?.get(1)?.toIntOrNull()
+                        if (n != null && !byNum.containsKey(n)) byNum[n] = f
+                    }
+                    for ((chNum, zSnippet) in zipChapterSamples) {
+                        val existingFile = byNum[chNum] ?: continue
+                        val existingPrefix = runCatching {
+                            existingFile.inputStream().use { readStreamPrefix(it, 4096) }
+                        }.getOrDefault("")
+                        val eSnippet = extractFirstScriptSnippet(existingPrefix)
+                        if (eSnippet.length >= 12 && (eSnippet == zSnippet || eSnippet.startsWith(zSnippet.take(24)) || zSnippet.startsWith(eSnippet.take(24)))) {
+                            matchedChapters++
+                        }
+                    }
+                }
+            }
+            if (matchedChapters >= 2) {
+                score += 55 + (matchedChapters * 5).coerceAtMost(25)
+                reasons.add("$matchedChapters matching chapters")
+            } else if (matchedChapters == 1 && (titleExact || titlePrefix || zipChapterNumbers.size <= 3)) {
+                score += 35
+                reasons.add("1 matching chapter")
+            }
+
+            // 3. Glossary term overlap match
+            var sharedGlossary = 0
+            if (zipGlossaryTerms.size >= 3) {
+                val existingGlossaryFile = File(albumDir, "glossary.json")
+                if (existingGlossaryFile.exists()) {
+                    val existingTerms = runCatching {
+                        ManifestTools.parseGlossaryEntriesJson(existingGlossaryFile.readText(Charsets.UTF_8))
+                            .take(600)
+                            .map { it.term.trim().lowercase() }
+                            .filter { it.length >= 2 }
+                            .toSet()
+                    }.getOrDefault(emptySet())
+                    if (existingTerms.isNotEmpty()) {
+                        sharedGlossary = zipGlossaryTerms.count { it in existingTerms }
+                        val minSize = minOf(zipGlossaryTerms.size, existingTerms.size).coerceAtLeast(1)
+                        val ratio = sharedGlossary.toFloat() / minSize.toFloat()
+                        if (sharedGlossary >= 15 || (sharedGlossary >= 5 && ratio >= 0.35f)) {
+                            score += 45 + (sharedGlossary.coerceAtMost(30))
+                            reasons.add("$sharedGlossary shared glossary terms")
+                        }
+                    }
+                }
+            }
+
+            // Only surface confident matches so normal new novels never get interrupted
+            if (score >= 45 && score > bestScore) {
+                bestScore = score
+                bestCandidate = ZipMatchCandidate(
+                    album = album,
+                    reason = reasons.joinToString(" • ").replaceFirstChar { it.uppercase() },
+                    sharedChapters = matchedChapters,
+                    sharedGlossaryTerms = sharedGlossary
+                )
+            }
+        }
+        return bestCandidate
+    }
+
+    fun importStagedZip(
+        stagedZip: File,
+        zipDisplayName: String,
+        targetAlbumId: String? = null,
+        forceUniqueFolder: Boolean = false
+    ): ImportSummary? {
+        return try {
+            if (targetAlbumId != null) {
+                val dir = File(albumsRoot, targetAlbumId)
+                if (!dir.exists()) return null
+                val chDir = File(dir, "chapters").apply { mkdirs() }
+                val bgmDir = File(dir, "bgm").apply { mkdirs() }
+                val sfxDir = File(dir, "sfx").apply { mkdirs() }
+                val counts = stagedZip.inputStream().use { importZipStreamIntoDir(it, dir, chDir, bgmDir, sfxDir) }
+                val meta = readAlbumMeta(dir) ?: return null
+                ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover || meta.coverPath != null, counts.glossary, counts.chapterNames)
+            } else {
+                val rawTitle = zipDisplayName.substringBeforeLast('.').replace('_', ' ').trim().ifBlank { "Story Pack" }
+                var albumId = sanitizeId(rawTitle)
+                if (forceUniqueFolder && File(albumsRoot, albumId).exists()) {
+                    var idx = 2
+                    while (File(albumsRoot, "${albumId}_$idx").exists()) idx++
+                    albumId = "${albumId}_$idx"
+                }
+                val dir = File(albumsRoot, albumId).apply { mkdirs() }
+                val chDir = File(dir, "chapters").apply { mkdirs() }
+                val bgmDir = File(dir, "bgm").apply { mkdirs() }
+                val sfxDir = File(dir, "sfx").apply { mkdirs() }
+                val counts = stagedZip.inputStream().use { importZipStreamIntoDir(it, dir, chDir, bgmDir, sfxDir) }
+                ensureAlbumJson(dir, rawTitle)
+                val meta = readAlbumMeta(dir) ?: return null
+                ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover || meta.coverPath != null, counts.glossary, counts.chapterNames)
+            }
+        } finally {
+            runCatching { stagedZip.delete() }
+        }
+    }
+
+    private fun readEntryPrefix(zis: ZipInputStream, maxBytes: Int): String = readStreamPrefix(zis, maxBytes)
+
+    private fun readStreamPrefix(input: java.io.InputStream, maxBytes: Int): String {
+        val buf = ByteArray(maxBytes)
+        var total = 0
+        while (total < maxBytes) {
+            val n = input.read(buf, total, maxBytes - total)
+            if (n <= 0) break
+            total += n
+        }
+        return String(buf, 0, total, Charsets.UTF_8)
+    }
+
+    private fun extractFirstScriptSnippet(rawPrefix: String): String {
+        val m = Regex("\"script\"\\s*:\\s*\"([^\"]{8,})\"").find(rawPrefix) ?: return ""
+        val raw = m.groupValues[1]
+            .replace("\\n", " ")
+            .replace(Regex("""^[NMF]\s*:\s*"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .lowercase()
+        return raw.take(48)
+    }
+
+    private fun normalizeForMatch(raw: String): String {
+        return raw.lowercase()
+            .replace(Regex("""\b(v\d+|part\s*\d+|update|updated|pack|zip|ch\s*\d+[\-_]\d+|chapters?)\b"""), "")
+            .replace(Regex("[^a-z0-9]+"), "")
+    }
+
     private fun importZipPack(uri: Uri, zipDisplayName: String): ImportSummary? {
         val rawTitle = zipDisplayName.substringBeforeLast('.').replace('_', ' ').trim().ifBlank { "Story Pack" }
         val albumId = sanitizeId(rawTitle)
@@ -242,6 +488,20 @@ class ManifestRepository(private val context: Context) {
     )
 
     private fun importZipIntoDir(uri: Uri, rootDir: File, chDir: File, bgmDir: File, sfxDir: File): ZipCounts {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                importZipStreamIntoDir(stream, rootDir, chDir, bgmDir, sfxDir)
+            } ?: ZipCounts(0, 0, 0, false)
+        }.getOrDefault(ZipCounts(0, 0, 0, false))
+    }
+
+    private fun importZipStreamIntoDir(
+        stream: java.io.InputStream,
+        rootDir: File,
+        chDir: File,
+        bgmDir: File,
+        sfxDir: File
+    ): ZipCounts {
         var chapters = 0
         var bgm = 0
         var sfx = 0
@@ -250,8 +510,7 @@ class ManifestRepository(private val context: Context) {
         var cover = false
 
         runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                ZipInputStream(stream).use { zis ->
+            ZipInputStream(stream).use { zis ->
                     var entry = zis.nextEntry
                     while (entry != null) {
                         val path = entry.name.replace('\\', '/')
@@ -322,7 +581,6 @@ class ManifestRepository(private val context: Context) {
                         entry = zis.nextEntry
                     }
                 }
-            }
         }
         return ZipCounts(chapters, bgm, sfx, cover, glossary, chapterNames)
     }

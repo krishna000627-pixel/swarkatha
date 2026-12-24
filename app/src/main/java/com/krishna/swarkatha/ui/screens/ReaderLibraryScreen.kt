@@ -320,7 +320,22 @@ fun ReaderHomeScreen(
                 }
             }
 
-            if (sortedBooks.isEmpty()) {
+            if (state.isLoadingAlbums) {
+                item(span = { GridItemSpan(2) }) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(color = inkColor, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                            Text("Loading library…", color = mutedColor, fontSize = 13.sp, fontFamily = FontFamily.Serif)
+                        }
+                    }
+                }
+            } else if (sortedBooks.isEmpty()) {
                 item(span = { GridItemSpan(2) }) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -774,7 +789,22 @@ fun ReaderNovelScreen(
                 }
             }
 
-            if (filteredChapters.isEmpty()) {
+            if (state.isLoadingChapters) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 42.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(color = inkColor, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                            Text("Loading chapters…", color = mutedColor, fontSize = 13.sp, fontFamily = FontFamily.Serif)
+                        }
+                    }
+                }
+            } else if (filteredChapters.isEmpty()) {
                 item {
                     Text(
                         "No matching chapters.",
