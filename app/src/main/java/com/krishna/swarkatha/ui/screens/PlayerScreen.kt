@@ -190,10 +190,10 @@ fun PlayerScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0x88000000),
-                                Color(0xAA000000),
-                                Color(0xE6000000),
-                                Color(0xF8000000)
+                                ObsidianBg.copy(alpha = if (IsDarkAppTheme) 0.54f else 0.78f),
+                                ObsidianBg.copy(alpha = if (IsDarkAppTheme) 0.68f else 0.86f),
+                                ObsidianBg.copy(alpha = if (IsDarkAppTheme) 0.90f else 0.95f),
+                                ObsidianBg
                             )
                         )
                     )
@@ -228,7 +228,7 @@ fun PlayerScreen(
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "Minimize",
-                        tint = Color.White,
+                        tint = TextPrimary,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -238,7 +238,7 @@ fun PlayerScreen(
                 ) {
                     Text(
                         text = (album?.title ?: "SwarKatha").uppercase(),
-                        color = Color(0xBBFFFFFF),
+                        color = TextSecondary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.2.sp,
@@ -247,7 +247,7 @@ fun PlayerScreen(
                     )
                     Text(
                         text = if (chapter != null) "Episode ${chapter.number} • $timeLeftLabel left" else "Now Playing",
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -257,7 +257,7 @@ fun PlayerScreen(
                         Icon(
                             Icons.Rounded.MoreVert,
                             contentDescription = "More",
-                            tint = Color.White,
+                            tint = TextPrimary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -377,7 +377,7 @@ fun PlayerScreen(
                                     }
                                     Text(
                                         text = line.text,
-                                        color = Color(0xDDFFFFFF),
+                                        color = TextPrimary,
                                         fontSize = 14.sp,
                                         lineHeight = 20.sp,
                                         maxLines = 2,
@@ -399,7 +399,7 @@ fun PlayerScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = Color(0x22FFFFFF),
+                                color = CardSurface.copy(alpha = 0.88f),
                                 border = BorderStroke(0.5.dp, GlassStroke),
                                 modifier = Modifier.clickable {
                                     scriptSearchVisible = !scriptSearchVisible
@@ -418,8 +418,8 @@ fun PlayerScreen(
                             if (currentLineMatches.isNotEmpty()) {
                                 Surface(
                                     shape = RoundedCornerShape(50),
-                                    color = AccentOrange.copy(alpha = 0.24f),
-                                    border = BorderStroke(0.5.dp, AccentAmber.copy(alpha = 0.6f)),
+                                    color = AccentOrange.copy(alpha = if (IsDarkAppTheme) 0.24f else 0.16f),
+                                    border = BorderStroke(0.5.dp, AccentAmber.copy(alpha = 0.55f)),
                                     modifier = Modifier.clickable {
                                         lookupLineText = currentLineText
                                         lookupMatches = currentLineMatches
@@ -438,7 +438,7 @@ fun PlayerScreen(
                             Spacer(Modifier.weight(1f))
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = Color(0x22FFFFFF),
+                                color = CardSurface.copy(alpha = 0.88f),
                                 border = BorderStroke(0.5.dp, GlassStroke)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -460,7 +460,7 @@ fun PlayerScreen(
                             }
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = Color(0x22FFFFFF),
+                                color = CardSurface.copy(alpha = 0.88f),
                                 border = BorderStroke(0.5.dp, GlassStroke),
                                 modifier = Modifier.clickable {
                                     state.currentLine?.text?.let {
@@ -483,7 +483,7 @@ fun PlayerScreen(
                                 value = scriptSearch,
                                 onValueChange = { scriptSearch = it },
                                 placeholder = "Search lines in this chapter...",
-                                containerColor = Color(0xCC14141A),
+                                containerColor = CardSurface,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                         }
@@ -505,7 +505,7 @@ fun PlayerScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isCurrent) Color(0x1CFFFFFF) else Color.Transparent)
+                                        .background(if (isCurrent) AccentOrange.copy(alpha = if (IsDarkAppTheme) 0.16f else 0.12f) else Color.Transparent)
                                         .clickable {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSeekLine(line.index)
@@ -533,7 +533,7 @@ fun PlayerScreen(
                                         }
                                         Text(
                                             text = line.text,
-                                            color = if (isCurrent) Color.White else Color(0x70FFFFFF),
+                                            color = if (isCurrent) TextPrimary else TextSecondary.copy(alpha = if (IsDarkAppTheme) 0.65f else 0.72f),
                                             fontSize = if (isCurrent) (state.scriptFontSizeSp + 2f).sp else state.scriptFontSizeSp.sp,
                                             lineHeight = if (isCurrent) (state.scriptFontSizeSp + 10f).sp else (state.scriptFontSizeSp + 7f).sp,
                                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
@@ -557,7 +557,7 @@ fun PlayerScreen(
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
                         text = chapter?.title ?: "No Episode",
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
@@ -571,7 +571,7 @@ fun PlayerScreen(
                             }
                             if (state.repeatLineEnabled) append(" • Repeat Line")
                         },
-                        color = Color(0xAAFFFFFF),
+                        color = TextSecondary,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -589,13 +589,13 @@ fun PlayerScreen(
                 AnimatedVisibility(visible = isDraggingSlider && dragSnippet.isNotBlank()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0xDD14141A),
+                        color = CardElevated,
                         border = BorderStroke(0.5.dp, AccentAmber.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
                     ) {
                         Text(
                             text = "Line ${cur + 1}: $dragSnippet",
-                            color = Color.White,
+                            color = TextPrimary,
                             fontSize = 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -616,9 +616,9 @@ fun PlayerScreen(
                     },
                     valueRange = 0f..(total - 1).coerceAtLeast(1).toFloat(),
                     colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = AccentAmber,
-                        inactiveTrackColor = Color(0x33FFFFFF)
+                        thumbColor = AccentOrange,
+                        activeTrackColor = AccentOrange,
+                        inactiveTrackColor = GlassStroke
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -629,8 +629,8 @@ fun PlayerScreen(
                         .clickable { showJumpDialog = true },
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Line ${cur + 1} (tap to jump)", fontSize = 11.sp, color = Color(0xAAFFFFFF))
-                    Text("$total lines • $timeLeftLabel", fontSize = 11.sp, color = Color(0x99FFFFFF))
+                    Text("Line ${cur + 1} (tap to jump)", fontSize = 11.sp, color = TextSecondary)
+                    Text("$total lines • $timeLeftLabel", fontSize = 11.sp, color = TextMuted)
                 }
             }
 
@@ -646,7 +646,7 @@ fun PlayerScreen(
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onPrevChapter()
                 }) {
-                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Episode", tint = Color.White, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Episode", tint = TextPrimary, modifier = Modifier.size(34.dp))
                 }
                 Box(
                     modifier = Modifier
@@ -664,7 +664,7 @@ fun PlayerScreen(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous Line (Hold -5)", tint = Color(0xEEFFFFFF), modifier = Modifier.size(36.dp))
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous Line (Hold -5)", tint = TextPrimary, modifier = Modifier.size(36.dp))
                 }
                 Surface(
                     modifier = Modifier
@@ -674,14 +674,14 @@ fun PlayerScreen(
                             onTogglePlay()
                         },
                     shape = CircleShape,
-                    color = Color.White,
+                    color = AccentOrange,
                     shadowElevation = 10.dp
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = "Play/Pause",
-                            tint = Color.Black,
+                            tint = Color.White,
                             modifier = Modifier.size(40.dp)
                         )
                     }
@@ -702,13 +702,13 @@ fun PlayerScreen(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Next Line (Hold +5)", tint = Color(0xEEFFFFFF), modifier = Modifier.size(36.dp))
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Next Line (Hold +5)", tint = TextPrimary, modifier = Modifier.size(36.dp))
                 }
                 IconButton(onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onNextChapter()
                 }) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next Episode", tint = Color.White, modifier = Modifier.size(34.dp))
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next Episode", tint = TextPrimary, modifier = Modifier.size(34.dp))
                 }
             }
 
@@ -720,8 +720,8 @@ fun PlayerScreen(
                     .fillMaxWidth()
                     .padding(bottom = 18.dp),
                 shape = RoundedCornerShape(50),
-                color = Color(0x22FFFFFF),
-                border = BorderStroke(0.75.dp, Color(0x28FFFFFF))
+                color = CardSurface.copy(alpha = 0.90f),
+                border = BorderStroke(0.75.dp, GlassStroke)
             ) {
                 Row(
                     modifier = Modifier
@@ -822,7 +822,7 @@ fun PlayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { lookupLineText = null }) { Text("Close", color = Color.White) }
+                TextButton(onClick = { lookupLineText = null }) { Text("Close", color = AccentAmber) }
             }
         )
     }
@@ -866,7 +866,7 @@ fun PlayerScreen(
         ModalBottomSheet(
             onDismissRequest = { showQueueSheet = false },
             containerColor = DeepSurface,
-            dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0x44FFFFFF)) }
+            dragHandle = { BottomSheetDefaults.DragHandle(color = GlassStroke) }
         ) {
             Column(
                 modifier = Modifier
@@ -879,7 +879,7 @@ fun PlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Up Next (${upNextChapters.size})", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Up Next (${upNextChapters.size})", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     TextButton(onClick = onPreloadNow) {
                         Icon(Icons.Rounded.DownloadForOffline, contentDescription = null, modifier = Modifier.size(16.dp), tint = AccentAmber)
                         Spacer(Modifier.width(4.dp))
@@ -910,7 +910,7 @@ fun PlayerScreen(
                             ) {
                                 Text("${ch.number}", color = AccentAmber, fontWeight = FontWeight.Bold, modifier = Modifier.width(34.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(ch.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text(ch.title, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                                     Text(
                                         "${ch.lineCount} lines • ${formatDurationEstimate(ch.totalChars, state.globalSpeed)} • ${ch.dominantBgm.uppercase()}" +
                                             if (pct > 0) " • $pct%" else "",
@@ -918,7 +918,7 @@ fun PlayerScreen(
                                         fontSize = 11.5.sp
                                     )
                                 }
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xAAFFFFFF), modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -950,14 +950,14 @@ private fun GlassActionIcon(
         Icon(
             icon,
             contentDescription = label,
-            tint = if (active) AccentAmber else Color(0xCCFFFFFF),
+            tint = if (active) AccentAmber else TextSecondary,
             modifier = Modifier.size(19.dp)
         )
         Spacer(Modifier.height(2.dp))
         Text(
             label,
             fontSize = 10.sp,
-            color = if (active) AccentAmber else Color(0xAAFFFFFF),
+            color = if (active) AccentAmber else TextSecondary,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
         )
     }

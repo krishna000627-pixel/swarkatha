@@ -731,7 +731,7 @@ private fun LoreGlossaryPageTab(
                                             .clickable { onCategoryChange(cat) },
                                         shape = RoundedCornerShape(16.dp),
                                         color = CardSurface,
-                                        border = BorderStroke(0.75.dp, if (count > 0) color.copy(alpha = 0.4f) else GlassStroke)
+                                        border = BorderStroke(0.75.dp, if (count > 0) color.copy(alpha = 0.26f) else GlassStroke)
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(14.dp),
@@ -741,7 +741,7 @@ private fun LoreGlossaryPageTab(
                                                 modifier = Modifier
                                                     .size(34.dp)
                                                     .clip(RoundedCornerShape(10.dp))
-                                                    .background(color.copy(alpha = 0.16f)),
+                                                    .background(color.copy(alpha = 0.12f)),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(glossaryCategoryIcon(cat), contentDescription = null, tint = color, modifier = Modifier.size(19.dp))

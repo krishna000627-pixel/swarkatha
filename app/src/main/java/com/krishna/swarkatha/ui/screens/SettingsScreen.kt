@@ -293,7 +293,7 @@ fun SettingsHubScreen(
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("About SwarKatha", color = TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Made by Krishna ❤️ • v27.0.0 • GitHub repo", color = AccentAmber, fontSize = 11.5.sp)
+                    Text("Made by Krishna ❤️ • v28.0.0 • GitHub repo", color = AccentAmber, fontSize = 11.5.sp)
                 }
                 Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = AccentAmber)
             }

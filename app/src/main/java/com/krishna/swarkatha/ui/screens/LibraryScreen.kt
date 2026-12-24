@@ -233,7 +233,7 @@ fun HomeScreen(
                                 progress = { lineProg },
                                 modifier = Modifier.fillMaxWidth().height(3.dp),
                                 color = AccentAmber,
-                                trackColor = Color(0x1EFFFFFF)
+                                trackColor = GlassStroke
                             )
                         }
                     }
@@ -594,7 +594,11 @@ fun NovelScreen(
             Box(
                 modifier = Modifier.fillMaxWidth().height(270.dp).background(
                     Brush.verticalGradient(
-                        listOf(Color(0x55000000), Color(0xBB000000), ObsidianBg)
+                        listOf(
+                            ObsidianBg.copy(alpha = if (IsDarkAppTheme) 0.45f else 0.74f),
+                            ObsidianBg.copy(alpha = if (IsDarkAppTheme) 0.76f else 0.90f),
+                            ObsidianBg
+                        )
                     )
                 )
             )
@@ -613,11 +617,11 @@ fun NovelScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                     }
                     Text(
                         text = album?.title ?: "Novel",
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
@@ -628,11 +632,11 @@ fun NovelScreen(
                         searchExpanded = !searchExpanded
                         if (!searchExpanded) onSearchChange("")
                     }) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search Episodes", tint = Color.White)
+                        Icon(Icons.Rounded.Search, contentDescription = "Search Episodes", tint = TextPrimary)
                     }
                     Box {
                         IconButton(onClick = { showOverflowMenu = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "More", tint = Color.White)
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "More", tint = TextPrimary)
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
@@ -849,7 +853,19 @@ fun NovelScreen(
                         FilterChip(
                             selected = moodFilter == mood,
                             onClick = { moodFilter = mood },
-                            label = { Text(mood.replaceFirstChar { it.uppercase() }, fontSize = 11.5.sp) }
+                            label = { Text(mood.replaceFirstChar { it.uppercase() }, fontSize = 11.5.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AccentOrange.copy(alpha = if (IsDarkAppTheme) 0.24f else 0.16f),
+                                selectedLabelColor = AccentAmber,
+                                containerColor = CardSurface,
+                                labelColor = TextSecondary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = moodFilter == mood,
+                                borderColor = GlassStroke,
+                                selectedBorderColor = AccentAmber.copy(alpha = 0.45f)
+                            )
                         )
                     }
                 }
@@ -991,7 +1007,7 @@ fun NovelScreen(
                                 progress = { pct },
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(2.dp).clip(RoundedCornerShape(50)),
                                 color = if (isCurrent) AccentAmber else AccentOrange.copy(alpha = 0.7f),
-                                trackColor = Color(0x1EFFFFFF)
+                                trackColor = GlassStroke
                             )
                         }
                     }

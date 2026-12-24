@@ -32,29 +32,49 @@ fun DivyaAmarTheme(
         darkColorScheme(
             primary = AccentOrange,
             onPrimary = Color.White,
+            primaryContainer = CardElevated,
+            onPrimaryContainer = TextPrimary,
             secondary = AccentAmber,
             onSecondary = ObsidianBg,
+            secondaryContainer = AccentOrange.copy(alpha = 0.24f),
+            onSecondaryContainer = AccentAmber,
             background = ObsidianBg,
             onBackground = TextPrimary,
             surface = DeepSurface,
             onSurface = TextPrimary,
             surfaceVariant = CardSurface,
             onSurfaceVariant = TextSecondary,
-            outline = CardBorder
+            surfaceContainerLowest = ObsidianBg,
+            surfaceContainerLow = DeepSurface,
+            surfaceContainer = CardSurface,
+            surfaceContainerHigh = CardElevated,
+            surfaceContainerHighest = CardElevated,
+            outline = CardBorder,
+            outlineVariant = GlassStroke
         )
     } else {
         lightColorScheme(
             primary = AccentOrange,
             onPrimary = Color.White,
+            primaryContainer = CardElevated,
+            onPrimaryContainer = TextPrimary,
             secondary = AccentAmber,
             onSecondary = Color.White,
+            secondaryContainer = AccentOrange.copy(alpha = 0.16f),
+            onSecondaryContainer = AccentAmber,
             background = ObsidianBg,
             onBackground = TextPrimary,
             surface = DeepSurface,
             onSurface = TextPrimary,
             surfaceVariant = CardSurface,
             onSurfaceVariant = TextSecondary,
-            outline = CardBorder
+            surfaceContainerLowest = ObsidianBg,
+            surfaceContainerLow = DeepSurface,
+            surfaceContainer = CardSurface,
+            surfaceContainerHigh = CardElevated,
+            surfaceContainerHighest = CardElevated,
+            outline = CardBorder,
+            outlineVariant = GlassStroke
         )
     }
 

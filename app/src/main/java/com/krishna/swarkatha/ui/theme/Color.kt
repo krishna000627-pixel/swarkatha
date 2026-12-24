@@ -47,26 +47,63 @@ var TextSecondary: Color by mutableStateOf(Color(0xFFB3B3C2))
 var TextMuted: Color by mutableStateOf(Color(0xFF717182))
     internal set
 
-// Speaker badge colors
-val NarratorColor = Color(0xFF818CF8)
-val MaleColor = Color(0xFFFBBF24)
-val FemaleColor = Color(0xFFF472B6)
+var IsDarkAppTheme: Boolean by mutableStateOf(true)
+    internal set
 
-// BGM mood colors
-val MoodCalm = Color(0xFF38BDF8)
-val MoodTense = Color(0xFFC084FC)
-val MoodBattle = Color(0xFFFB7185)
-val MoodSad = Color(0xFF60A5FA)
-val MoodMystery = Color(0xFFA78BFA)
+// Speaker badge colors (reactive: luminous on dark, rich muted ink on light)
+var NarratorColor: Color by mutableStateOf(Color(0xFF818CF8))
+    internal set
+var MaleColor: Color by mutableStateOf(Color(0xFFFBBF24))
+    internal set
+var FemaleColor: Color by mutableStateOf(Color(0xFFF472B6))
+    internal set
 
-// Status & Glossary category colors
-val SuccessGreen = Color(0xFF34D399)
-val CatCharacter = Color(0xFFFBBF24)
-val CatPlace = Color(0xFF38BDF8)
-val CatCultivation = Color(0xFFC084FC)
-val CatTerm = Color(0xFF818CF8)
-val CatItem = Color(0xFF34D399)
-val CatOther = Color(0xFF94A3B8)
+// BGM mood colors (reactive)
+var MoodCalm: Color by mutableStateOf(Color(0xFF38BDF8))
+    internal set
+var MoodTense: Color by mutableStateOf(Color(0xFFC084FC))
+    internal set
+var MoodBattle: Color by mutableStateOf(Color(0xFFFB7185))
+    internal set
+var MoodSad: Color by mutableStateOf(Color(0xFF60A5FA))
+    internal set
+var MoodMystery: Color by mutableStateOf(Color(0xFFA78BFA))
+    internal set
+
+// Status & Glossary category colors (reactive: calm, readable ink tones on light themes)
+var SuccessGreen: Color by mutableStateOf(Color(0xFF34D399))
+    internal set
+var CatCharacter: Color by mutableStateOf(Color(0xFFFBBF24))
+    internal set
+var CatPlace: Color by mutableStateOf(Color(0xFF38BDF8))
+    internal set
+var CatCultivation: Color by mutableStateOf(Color(0xFFC084FC))
+    internal set
+var CatTerm: Color by mutableStateOf(Color(0xFF818CF8))
+    internal set
+var CatItem: Color by mutableStateOf(Color(0xFF34D399))
+    internal set
+var CatOther: Color by mutableStateOf(Color(0xFF94A3B8))
+    internal set
+
+private fun applyDarkSemanticColors() {
+    IsDarkAppTheme = true
+    NarratorColor = Color(0xFF818CF8)
+    MaleColor = Color(0xFFFBBF24)
+    FemaleColor = Color(0xFFF472B6)
+    MoodCalm = Color(0xFF38BDF8)
+    MoodTense = Color(0xFFC084FC)
+    MoodBattle = Color(0xFFFB7185)
+    MoodSad = Color(0xFF60A5FA)
+    MoodMystery = Color(0xFFA78BFA)
+    SuccessGreen = Color(0xFF34D399)
+    CatCharacter = Color(0xFFFBBF24)
+    CatPlace = Color(0xFF38BDF8)
+    CatCultivation = Color(0xFFC084FC)
+    CatTerm = Color(0xFF818CF8)
+    CatItem = Color(0xFF34D399)
+    CatOther = Color(0xFF94A3B8)
+}
 
 fun applyAppTheme(theme: AppTheme) {
     when (theme) {
@@ -87,6 +124,7 @@ fun applyAppTheme(theme: AppTheme) {
             TextPrimary = Color(0xFFFFFFFF)
             TextSecondary = Color(0xFFB3B3C2)
             TextMuted = Color(0xFF717182)
+            applyDarkSemanticColors()
         }
         AppTheme.OCEAN_DARK -> {
             ObsidianBg = Color(0xFF050B14)
@@ -105,6 +143,7 @@ fun applyAppTheme(theme: AppTheme) {
             TextPrimary = Color(0xFFF0F9FF)
             TextSecondary = Color(0xFFA7C4DC)
             TextMuted = Color(0xFF64829E)
+            applyDarkSemanticColors()
         }
         AppTheme.CRIMSON_NIGHT -> {
             ObsidianBg = Color(0xFF0A0608)
@@ -123,6 +162,7 @@ fun applyAppTheme(theme: AppTheme) {
             TextPrimary = Color(0xFFFFF1F2)
             TextSecondary = Color(0xFFD6B4BC)
             TextMuted = Color(0xFF8C6B73)
+            applyDarkSemanticColors()
         }
         AppTheme.EMERALD_DARK -> {
             ObsidianBg = Color(0xFF050D0A)
@@ -141,8 +181,10 @@ fun applyAppTheme(theme: AppTheme) {
             TextPrimary = Color(0xFFECFDF5)
             TextSecondary = Color(0xFFA2CDBE)
             TextMuted = Color(0xFF61877A)
+            applyDarkSemanticColors()
         }
         AppTheme.WARM_SEPIA -> {
+            IsDarkAppTheme = false
             ObsidianBg = Color(0xFFF4ECD8)
             DeepSurface = Color(0xFFEFE5CE)
             CardSurface = Color(0xFFE7DBC0)
@@ -159,8 +201,24 @@ fun applyAppTheme(theme: AppTheme) {
             TextPrimary = Color(0xFF2B2014)
             TextSecondary = Color(0xFF5A4834)
             TextMuted = Color(0xFF7D6A54)
+            NarratorColor = Color(0xFF434E80)
+            MaleColor = Color(0xFF8F5414)
+            FemaleColor = Color(0xFF963A5D)
+            MoodCalm = Color(0xFF24667B)
+            MoodTense = Color(0xFF684176)
+            MoodBattle = Color(0xFFA0333D)
+            MoodSad = Color(0xFF36597D)
+            MoodMystery = Color(0xFF584575)
+            SuccessGreen = Color(0xFF2B6B4F)
+            CatCharacter = Color(0xFF8F5414)
+            CatPlace = Color(0xFF24667B)
+            CatCultivation = Color(0xFF684176)
+            CatTerm = Color(0xFF434E80)
+            CatItem = Color(0xFF2B6B4F)
+            CatOther = Color(0xFF5F564A)
         }
         AppTheme.PAPER_LIGHT -> {
+            IsDarkAppTheme = false
             ObsidianBg = Color(0xFFF7F7FA)
             DeepSurface = Color(0xFFFFFFFF)
             CardSurface = Color(0xFFECEEF4)
@@ -177,6 +235,21 @@ fun applyAppTheme(theme: AppTheme) {
             TextPrimary = Color(0xFF14141F)
             TextSecondary = Color(0xFF4B4B63)
             TextMuted = Color(0xFF75758E)
+            NarratorColor = Color(0xFF3D488F)
+            MaleColor = Color(0xFF9A5708)
+            FemaleColor = Color(0xFFA4305E)
+            MoodCalm = Color(0xFF0E6A85)
+            MoodTense = Color(0xFF6B3FA0)
+            MoodBattle = Color(0xFFBE2E43)
+            MoodSad = Color(0xFF2B5B9E)
+            MoodMystery = Color(0xFF5A4096)
+            SuccessGreen = Color(0xFF1D734E)
+            CatCharacter = Color(0xFF9A5708)
+            CatPlace = Color(0xFF0E6A85)
+            CatCultivation = Color(0xFF6B3FA0)
+            CatTerm = Color(0xFF3D488F)
+            CatItem = Color(0xFF1D734E)
+            CatOther = Color(0xFF586070)
         }
     }
 }

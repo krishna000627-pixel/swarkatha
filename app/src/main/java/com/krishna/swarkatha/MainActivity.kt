@@ -512,7 +512,7 @@ class MainActivity : ComponentActivity() {
                             )
 
                             AppRoute.About -> AboutScreen(
-                                versionName = "27.0.0",
+                                versionName = "28.0.0",
                                 onBack = { pop() },
                                 onToast = { vm.showToast(it) }
                             )
