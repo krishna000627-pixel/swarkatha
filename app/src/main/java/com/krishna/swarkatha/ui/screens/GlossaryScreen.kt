@@ -568,7 +568,7 @@ fun GlossaryScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { activeMatchTitle = null }) { Text("Close", color = Color.White) }
+                TextButton(onClick = { activeMatchTitle = null }) { Text("Close", color = AccentAmber) }
             }
         )
     }

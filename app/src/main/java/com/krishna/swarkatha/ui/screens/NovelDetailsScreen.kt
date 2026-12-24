@@ -41,12 +41,14 @@ fun NovelDetailsScreen(
     onAddFilesToAlbum: () -> Unit,
     onOpenGlossary: () -> Unit,
     onOpenVoices: () -> Unit,
+    onClearChapterNames: () -> Unit,
     onDeleteAlbum: () -> Unit
 ) {
     val album = state.selectedAlbum
     var showEditDialog by remember { mutableStateOf(false) }
     var showBatchDialog by remember { mutableStateOf(false) }
     var showConfirmReset by remember { mutableStateOf(false) }
+    var showConfirmClearNames by remember { mutableStateOf(false) }
     var showConfirmDelete by remember { mutableStateOf(false) }
 
     val completedCount = remember(state.chapters, state.chapterProgress) {
@@ -256,7 +258,7 @@ fun NovelDetailsScreen(
                         progress = { pct },
                         modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
                         color = AccentOrange,
-                        trackColor = Color(0x22FFFFFF)
+                        trackColor = GlassStroke
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
@@ -313,6 +315,16 @@ fun NovelDetailsScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Add Files", fontSize = 12.sp)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = { showConfirmClearNames = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, GlassStroke)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Reset Chapter Names", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                     }
                     OutlinedButton(
                         onClick = { showConfirmDelete = true },
@@ -425,6 +437,32 @@ fun NovelDetailsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showConfirmReset = false }) { Text("Cancel", color = TextSecondary) }
+            }
+        )
+    }
+
+    if (showConfirmClearNames && album != null) {
+        AlertDialog(
+            onDismissRequest = { showConfirmClearNames = false },
+            containerColor = DeepSurface,
+            title = { Text("Reset Chapter Names?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Remove this novel's chaptername.json and restore episode titles from each chapter's opening line? Your chapters, glossary, progress, and audio will stay untouched.",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showConfirmClearNames = false
+                        onClearChapterNames()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
+                ) { Text("Reset Names", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmClearNames = false }) { Text("Cancel", color = TextSecondary) }
             }
         )
     }

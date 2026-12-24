@@ -428,6 +428,7 @@ class MainActivity : ComponentActivity() {
                                 onAddFilesToAlbum = { addFilesToAlbumLauncher.launch(arrayOf("*/*")) },
                                 onOpenGlossary = { navigate(AppRoute.Glossary(state.lastGlossaryTab)) },
                                 onOpenVoices = { navigate(AppRoute.SettingsVoices) },
+                                onClearChapterNames = { vm.clearChapterNamesForActiveAlbum() },
                                 onDeleteAlbum = {
                                     state.selectedAlbumId?.let { vm.deleteAlbum(it) }
                                     backStack.clear()
@@ -511,7 +512,7 @@ class MainActivity : ComponentActivity() {
                             )
 
                             AppRoute.About -> AboutScreen(
-                                versionName = "26.0.0",
+                                versionName = "27.0.0",
                                 onBack = { pop() },
                                 onToast = { vm.showToast(it) }
                             )
@@ -561,7 +562,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     .clickable { navigate(AppRoute.Player) },
                                 shape = RoundedCornerShape(18.dp),
-                                color = Color(0xF014141A),
+                                color = GlassFillStrong,
                                 border = BorderStroke(0.75.dp, GlassStroke),
                                 shadowElevation = 16.dp
                             ) {
@@ -623,13 +624,13 @@ class MainActivity : ComponentActivity() {
                                                 .size(36.dp)
                                                 .clickable { vm.togglePlayPause() },
                                             shape = CircleShape,
-                                            color = Color.White
+                                            color = AccentOrange
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                     contentDescription = "Play/Pause",
-                                                    tint = Color.Black,
+                                                    tint = Color.White,
                                                     modifier = Modifier.size(21.dp)
                                                 )
                                             }
@@ -644,7 +645,7 @@ class MainActivity : ComponentActivity() {
                                             .fillMaxWidth()
                                             .height(2.dp),
                                         color = AccentAmber,
-                                        trackColor = Color(0x22FFFFFF)
+                                        trackColor = GlassStroke
                                     )
                                 }
                             }
@@ -741,6 +742,59 @@ class MainActivity : ComponentActivity() {
                             confirmButton = {},
                             dismissButton = {
                                 TextButton(onClick = { vm.cancelPendingZipImport() }) {
+                                    Text("Cancel", color = TextMuted)
+                                }
+                            }
+                        )
+                    }
+
+                    state.pendingChapterNamesImport?.let { pending ->
+                        AlertDialog(
+                            onDismissRequest = { vm.cancelPendingChapterNamesImport() },
+                            containerColor = DeepSurface,
+                            title = {
+                                Text("Update Chapter Names", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "\"${pending.fileName}\" has ${pending.incomingCount} chapter names, and \"${pending.albumTitle}\" already has a chaptername.json.",
+                                        color = TextSecondary,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp
+                                    )
+                                    Text(
+                                        text = "Use Replace All to clear old or shifted titles from another novel, or Merge to only update matching episode numbers.",
+                                        color = TextMuted,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { vm.resolvePendingChapterNamesImport(replaceExisting = true) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.White)
+                                        ) {
+                                            Text("Replace All Chapter Names", fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { vm.resolvePendingChapterNamesImport(replaceExisting = false) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, GlassStroke)
+                                        ) {
+                                            Text("Merge with Existing", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {},
+                            dismissButton = {
+                                TextButton(onClick = { vm.cancelPendingChapterNamesImport() }) {
                                     Text("Cancel", color = TextMuted)
                                 }
                             }

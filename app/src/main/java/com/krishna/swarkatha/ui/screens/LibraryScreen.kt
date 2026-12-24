@@ -160,7 +160,7 @@ fun HomeScreen(
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)),
                         color = AccentAmber,
-                        trackColor = Color(0x22FFFFFF)
+                        trackColor = GlassStroke
                     )
                 }
             }
@@ -683,7 +683,7 @@ fun NovelScreen(
             item {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
-                    color = Color(0xCC14141A),
+                    color = CardSurface.copy(alpha = 0.94f),
                     border = BorderStroke(0.75.dp, GlassStroke),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
@@ -752,7 +752,7 @@ fun NovelScreen(
                             progress = { overallPct },
                             modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)),
                             color = AccentAmber,
-                            trackColor = Color(0x22FFFFFF)
+                            trackColor = GlassStroke
                         )
                     }
                 }
@@ -943,7 +943,7 @@ fun NovelScreen(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = cleanChapterTitle(ch.title),
-                                    color = if (isCurrent) Color.White else if (isDone) TextSecondary else TextPrimary,
+                                    color = if (isCurrent) TextPrimary else if (isDone) TextSecondary else TextPrimary,
                                     fontSize = 13.5.sp,
                                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,

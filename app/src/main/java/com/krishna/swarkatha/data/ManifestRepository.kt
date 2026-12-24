@@ -32,7 +32,7 @@ class ManifestRepository(private val context: Context) {
                 }
             }
         }
-        return list.sortedWith(compareBy({ it.number }, { it.id }))
+        return list.filter { it.albumId == albumId }.sortedWith(compareBy({ it.number }, { it.id }))
     }
 
     fun loadChapterNames(albumId: String): Map<Int, String> {
@@ -41,6 +41,60 @@ class ManifestRepository(private val context: Context) {
         return runCatching {
             parseChapterNamesJson(file.readText(Charsets.UTF_8))
         }.getOrDefault(emptyMap())
+    }
+
+    fun hasChapterNamesFile(albumId: String): Boolean {
+        val file = File(File(albumsRoot, albumId), "chaptername.json")
+        return file.exists() && file.length() > 0L
+    }
+
+    fun clearChapterNames(albumId: String): Boolean {
+        val file = File(File(albumsRoot, albumId), "chaptername.json")
+        if (!file.exists()) return false
+        return runCatching { file.delete() }.getOrDefault(false)
+    }
+
+    fun isChapterNamesFileName(displayName: String): Boolean {
+        return displayName.substringAfterLast('/').lowercase() in CHAPTER_NAME_FILES
+    }
+
+    fun stageChapterNamesFile(uri: Uri): Pair<File, String>? {
+        val displayName = queryDisplayName(uri) ?: "chaptername.json"
+        val stageDir = File(context.cacheDir, "chaptername_stage").apply { mkdirs() }
+        val stagedFile = File(stageDir, "cn_${System.currentTimeMillis()}.json")
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                stagedFile.outputStream().use { out -> input.copyTo(out) }
+            } ?: return null
+            if (!stagedFile.exists() || stagedFile.length() == 0L) {
+                stagedFile.delete()
+                return null
+            }
+            stagedFile to displayName
+        }.getOrNull()
+    }
+
+    fun countChapterNamesInFile(file: File): Int {
+        return runCatching {
+            parseChapterNamesJson(file.readText(Charsets.UTF_8)).size
+        }.getOrDefault(0)
+    }
+
+    fun applyStagedChapterNames(albumId: String, stagedFile: File, replaceExisting: Boolean): Int {
+        return try {
+            val dir = File(albumsRoot, albumId)
+            if (!dir.exists() || !stagedFile.exists()) return 0
+            val raw = stagedFile.readText(Charsets.UTF_8)
+            if (replaceExisting) {
+                replaceChapterNamesJson(dir, raw)
+            } else {
+                mergeChapterNamesJson(dir, raw)
+            }
+        } catch (_: Throwable) {
+            0
+        } finally {
+            runCatching { stagedFile.delete() }
+        }
     }
 
     fun getAlbumDir(albumId: String): File = File(albumsRoot, albumId)
@@ -312,17 +366,17 @@ class ManifestRepository(private val context: Context) {
             var score = 0
             val reasons = mutableListOf<String>()
 
-            // 1. Exact/strong title match from album.json or filename
-            val titleExact = (zipTitleNorm.isNotEmpty() && (zipTitleNorm == albumTitleNorm || zipTitleNorm == albumIdNorm)) ||
-                (zipStemNorm.isNotEmpty() && (zipStemNorm == albumTitleNorm || zipStemNorm == albumIdNorm))
-            val titlePrefix = !titleExact && albumTitleNorm.length >= 6 &&
-                (zipStemNorm.startsWith(albumTitleNorm) || (zipTitleNorm.isNotEmpty() && zipTitleNorm.startsWith(albumTitleNorm)))
+            // 1. Exact/strong Unicode title match from album.json or filename
+            val titleExact = (zipTitleNorm.length >= 2 && (zipTitleNorm == albumTitleNorm || zipTitleNorm == albumIdNorm)) ||
+                (zipStemNorm.length >= 2 && (zipStemNorm == albumTitleNorm || zipStemNorm == albumIdNorm))
+            val titlePrefix = !titleExact && albumTitleNorm.length >= 8 &&
+                (zipStemNorm.startsWith(albumTitleNorm) || (zipTitleNorm.length >= 8 && zipTitleNorm.startsWith(albumTitleNorm)))
 
             if (titleExact) {
                 score += 60
                 reasons.add("same title")
             } else if (titlePrefix) {
-                score += 25
+                score += 15
                 reasons.add("similar pack name")
             }
 
@@ -354,7 +408,7 @@ class ManifestRepository(private val context: Context) {
                 score += 55 + (matchedChapters * 5).coerceAtMost(25)
                 reasons.add("$matchedChapters matching chapters")
             } else if (matchedChapters == 1 && (titleExact || titlePrefix || zipChapterNumbers.size <= 3)) {
-                score += 35
+                score += 40
                 reasons.add("1 matching chapter")
             }
 
@@ -382,8 +436,8 @@ class ManifestRepository(private val context: Context) {
                 }
             }
 
-            // Only surface confident matches so normal new novels never get interrupted
-            if (score >= 45 && score > bestScore) {
+            // Only surface confident matches (exact Unicode title, 2+ chapter content matches, or strong glossary overlap)
+            if (score >= 50 && score > bestScore) {
                 bestScore = score
                 bestCandidate = ZipMatchCandidate(
                     album = album,
@@ -414,12 +468,10 @@ class ManifestRepository(private val context: Context) {
                 ImportSummary(meta, counts.chapters, counts.bgm, counts.sfx, counts.cover || meta.coverPath != null, counts.glossary, counts.chapterNames)
             } else {
                 val rawTitle = zipDisplayName.substringBeforeLast('.').replace('_', ' ').trim().ifBlank { "Story Pack" }
-                var albumId = sanitizeId(rawTitle)
-                if (forceUniqueFolder && File(albumsRoot, albumId).exists()) {
-                    var idx = 2
-                    while (File(albumsRoot, "${albumId}_$idx").exists()) idx++
-                    albumId = "${albumId}_$idx"
-                }
+                val baseId = sanitizeId(rawTitle)
+                val albumId = if (forceUniqueFolder || File(albumsRoot, baseId).exists()) {
+                    ensureUniqueFolderId(baseId)
+                } else baseId
                 val dir = File(albumsRoot, albumId).apply { mkdirs() }
                 val chDir = File(dir, "chapters").apply { mkdirs() }
                 val bgmDir = File(dir, "bgm").apply { mkdirs() }
@@ -461,12 +513,20 @@ class ManifestRepository(private val context: Context) {
     private fun normalizeForMatch(raw: String): String {
         return raw.lowercase()
             .replace(Regex("""\b(v\d+|part\s*\d+|update|updated|pack|zip|ch\s*\d+[\-_]\d+|chapters?)\b"""), "")
-            .replace(Regex("[^a-z0-9]+"), "")
+            .replace(Regex("[^\\p{L}\\p{M}\\p{N}]+"), "")
+    }
+
+    private fun ensureUniqueFolderId(baseId: String): String {
+        var candidate = baseId.ifBlank { "album_${System.currentTimeMillis()}" }
+        if (!File(albumsRoot, candidate).exists()) return candidate
+        var idx = 2
+        while (File(albumsRoot, "${candidate}_$idx").exists()) idx++
+        return "${candidate}_$idx"
     }
 
     private fun importZipPack(uri: Uri, zipDisplayName: String): ImportSummary? {
         val rawTitle = zipDisplayName.substringBeforeLast('.').replace('_', ' ').trim().ifBlank { "Story Pack" }
-        val albumId = sanitizeId(rawTitle)
+        val albumId = ensureUniqueFolderId(sanitizeId(rawTitle))
         val dir = File(albumsRoot, albumId).apply { mkdirs() }
         val chDir = File(dir, "chapters").apply { mkdirs() }
         val bgmDir = File(dir, "bgm").apply { mkdirs() }
@@ -597,6 +657,20 @@ class ManifestRepository(private val context: Context) {
         merged.putAll(incoming)
         val outObj = JSONObject()
         merged.forEach { (num, title) ->
+            outObj.put(num.toString(), title)
+        }
+        file.writeText(outObj.toString(2), Charsets.UTF_8)
+        return incoming.size
+    }
+
+    private fun replaceChapterNamesJson(rootDir: File, incomingRaw: String): Int {
+        val incoming = parseChapterNamesJson(incomingRaw)
+        if (incoming.isEmpty()) return 0
+        val file = File(rootDir, "chaptername.json")
+        val sorted = sortedMapOf<Int, String>()
+        sorted.putAll(incoming)
+        val outObj = JSONObject()
+        sorted.forEach { (num, title) ->
             outObj.put(num.toString(), title)
         }
         file.writeText(outObj.toString(2), Charsets.UTF_8)

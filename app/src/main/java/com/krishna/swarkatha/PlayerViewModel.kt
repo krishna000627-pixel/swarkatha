@@ -34,6 +34,7 @@ import com.krishna.swarkatha.data.GlossarySortOrder
 import com.krishna.swarkatha.data.HomeSortOrder
 import com.krishna.swarkatha.data.ManifestRepository
 import com.krishna.swarkatha.data.ManifestTools
+import com.krishna.swarkatha.data.PendingChapterNamesImport
 import com.krishna.swarkatha.data.PendingZipImport
 import com.krishna.swarkatha.data.PlayerUiState
 import com.krishna.swarkatha.data.PrefsStore
@@ -366,7 +367,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 chaptersCache[albumId]?.let { return it }
             }
         }
-        val loaded = repo.loadChapters(albumId)
+        val loaded = repo.loadChapters(albumId).filter { it.albumId == albumId }
         synchronized(chaptersCache) {
             // Keep strictly ONE novel's chapters in RAM to prevent massive memory bloat!
             chaptersCache.clear()
@@ -779,7 +780,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val hidden = prefs.isGlossaryHiddenForAlbum(album.id)
         val pinned = prefs.getPinnedGlossaryIds(album.id)
 
-        val cached = synchronized(chaptersCache) { chaptersCache[album.id] }
+        val cached = synchronized(chaptersCache) { chaptersCache[album.id] }?.filter { it.albumId == album.id }
         if (cached != null) {
             val progress = cached.associate { it.id to prefs.getChapterLine(it.id).coerceIn(0, (it.lineCount - 1).coerceAtLeast(0)) }
             val pct = computeAlbumProgressPct(cached, progress)
@@ -911,8 +912,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                             if (summary.bgmAdded > 0) append("\n• BGM added: ${summary.bgmAdded}")
                             if (summary.sfxAdded > 0) append("\n• SFX added: ${summary.sfxAdded}")
                             if (summary.glossaryAdded > 0) append("\n• Glossary entries merged: ${summary.glossaryAdded}")
+                            if (summary.chapterNamesAdded > 0) append("\n• Chapter names updated: ${summary.chapterNamesAdded}")
                             if (summary.hasCover) append("\n• Cover artwork updated")
-                            if (summary.chaptersAdded == 0 && summary.bgmAdded == 0 && summary.sfxAdded == 0 && summary.glossaryAdded == 0 && !summary.hasCover) {
+                            if (summary.chaptersAdded == 0 && summary.bgmAdded == 0 && summary.sfxAdded == 0 && summary.glossaryAdded == 0 && summary.chapterNamesAdded == 0 && !summary.hasCover) {
                                 append("\n• Metadata (title/author/synopsis) merged if provided; existing files kept untouched.")
                             }
                         }
@@ -1004,8 +1006,83 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
             }
+            if (intoCurrentAlbum && targetId != null && uris.size == 1) {
+                val first = uris.first()
+                val name = repo.getDisplayName(first).orEmpty()
+                if (repo.isChapterNamesFileName(name) && repo.hasChapterNamesFile(targetId)) {
+                    val staged = repo.stageChapterNamesFile(first)
+                    if (staged != null) {
+                        val (stagedFile, displayName) = staged
+                        val count = repo.countChapterNamesInFile(stagedFile)
+                        if (count > 0) {
+                            val albumTitle = _state.value.albums.firstOrNull { it.id == targetId }?.title ?: "this novel"
+                            _state.update {
+                                it.copy(
+                                    isImporting = false,
+                                    pendingChapterNamesImport = PendingChapterNamesImport(
+                                        stagedFilePath = stagedFile.absolutePath,
+                                        fileName = displayName,
+                                        albumId = targetId,
+                                        albumTitle = albumTitle,
+                                        incomingCount = count
+                                    )
+                                )
+                            }
+                            return@launch
+                        } else {
+                            runCatching { stagedFile.delete() }
+                        }
+                    }
+                }
+            }
             val summary = repo.importPackUris(uris, targetAlbumId = targetId)
             applyImportSummary(summary)
+        }
+    }
+
+    fun resolvePendingChapterNamesImport(replaceExisting: Boolean) {
+        val pending = _state.value.pendingChapterNamesImport ?: return
+        _state.update { it.copy(pendingChapterNamesImport = null, isImporting = true, errorMessage = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val stagedFile = File(pending.stagedFilePath)
+            val count = if (stagedFile.exists()) {
+                repo.applyStagedChapterNames(pending.albumId, stagedFile, replaceExisting)
+            } else 0
+            val chapters = loadChaptersCached(pending.albumId, forceReload = true)
+            val activeAlbum = repo.loadAlbums().firstOrNull { it.id == pending.albumId }
+            val action = if (replaceExisting) "Replaced" else "Merged"
+            _state.update { st ->
+                st.copy(
+                    isImporting = false,
+                    chapters = if (st.selectedAlbumId == pending.albumId) chapters else st.chapters,
+                    toastMessage = if (count > 0) "$action $count chapter names for ${activeAlbum?.title ?: pending.albumTitle}" else "No valid chapter names found"
+                )
+            }
+            syncNotification()
+        }
+    }
+
+    fun cancelPendingChapterNamesImport() {
+        val pending = _state.value.pendingChapterNamesImport ?: return
+        _state.update { it.copy(pendingChapterNamesImport = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { File(pending.stagedFilePath).delete() }
+        }
+    }
+
+    fun clearChapterNamesForActiveAlbum() {
+        val albumId = _state.value.selectedAlbumId ?: return
+        val albumTitle = _state.value.selectedAlbum?.title ?: "this novel"
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = repo.clearChapterNames(albumId)
+            val chapters = loadChaptersCached(albumId, forceReload = true)
+            _state.update { st ->
+                st.copy(
+                    chapters = if (st.selectedAlbumId == albumId) chapters else st.chapters,
+                    toastMessage = if (removed) "Reset chapter names for $albumTitle" else "No custom chaptername.json found for $albumTitle"
+                )
+            }
+            syncNotification()
         }
     }
 

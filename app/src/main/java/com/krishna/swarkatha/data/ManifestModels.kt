@@ -140,6 +140,14 @@ data class PendingZipImport(
     val candidate: ZipMatchCandidate
 )
 
+data class PendingChapterNamesImport(
+    val stagedFilePath: String,
+    val fileName: String,
+    val albumId: String,
+    val albumTitle: String,
+    val incomingCount: Int
+)
+
 data class AuditReport(
     val chaptersScanned: Int = 0,
     val emptySegments: Int = 0,
@@ -224,6 +232,7 @@ data class PlayerUiState(
     val isLoadingChapters: Boolean = true,
     val isImporting: Boolean = false,
     val pendingZipImport: PendingZipImport? = null,
+    val pendingChapterNamesImport: PendingChapterNamesImport? = null,
     val isTtsReady: Boolean = false,
     val ttsStatusText: String = "Initializing Hindi TTS...",
     val preloadedAhead: Int = 0,
@@ -297,7 +306,11 @@ data class PlayerUiState(
         get() = albums.firstOrNull { it.id == selectedAlbumId } ?: albums.firstOrNull()
 
     val currentChapter: Chapter?
-        get() = chapters.firstOrNull { it.id == currentChapterId } ?: chapters.firstOrNull()
+        get() = chapters.firstOrNull {
+            it.id == currentChapterId && (selectedAlbumId == null || it.albumId.isEmpty() || it.albumId == selectedAlbumId)
+        } ?: chapters.firstOrNull {
+            selectedAlbumId == null || it.albumId.isEmpty() || it.albumId == selectedAlbumId
+        }
 
     val currentLine: DialogueLine?
         get() = currentChapter?.lines?.getOrNull(currentLineIndex)
